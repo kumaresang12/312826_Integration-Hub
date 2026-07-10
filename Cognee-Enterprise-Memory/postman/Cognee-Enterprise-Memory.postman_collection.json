@@ -654,6 +654,196 @@
       ]
     },
     {
+      "name": "Store Routing & Ontology",
+      "description": "Per-collection store-routing profile (vector vs vector_graph), ontology template management (attach / clear), and per-file store-type overrides. The ontology is forwarded to upstream Cognee during cognify to guide entity-graph extraction.",
+      "item": [
+        {
+          "name": "GET /api/v1/collections/{id}/profile",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/collections/{{collectionId}}/profile",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "collections", "{{collectionId}}", "profile"]
+            },
+            "description": "Read the store-routing profile for a collection: default_store_type (vector | vector_graph), ontology_attached (bool), ontology_filename, ontology_format, ontology_size (bytes), and classifier_config knobs."
+          }
+        },
+        {
+          "name": "PUT /api/v1/collections/{id}/profile",
+          "request": {
+            "method": "PUT",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"default_store_type\": \"vector_graph\",\n  \"classifier_config\": {}\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/collections/{{collectionId}}/profile",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "collections", "{{collectionId}}", "profile"]
+            },
+            "description": "Set the default store_type fallback (vector or vector_graph) used when the classifier is inconclusive. Also accepts classifier_config knobs (JSON blob). Returns the updated ProfileOut."
+          }
+        },
+        {
+          "name": "POST /api/v1/collections/{id}/ontology — Attach",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                { "key": "file", "type": "file", "src": [], "description": "OWL/RDF/Turtle ontology file (.owl .rdf .xml .ttl .n3 .nt). Use the Ontology Converter folder to produce this from a JSON/CSV/Excel template." }
+              ]
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/collections/{{collectionId}}/ontology",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "collections", "{{collectionId}}", "ontology"]
+            },
+            "description": "Attach an OWL/TTL ontology template to the collection. The format hint (xml | turtle | n3 | nt) is inferred from the file extension. Re-run cognify after attaching — the ontology is forwarded to upstream Cognee (cognify_routed) to guide entity-graph extraction for vector_graph documents. Returns ProfileOut with ontology_attached=true."
+          }
+        },
+        {
+          "name": "DELETE /api/v1/collections/{id}/ontology — Clear",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/collections/{{collectionId}}/ontology",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "collections", "{{collectionId}}", "ontology"]
+            },
+            "description": "Remove the ontology template from a collection. Next cognify will run without ontology guidance. Returns ProfileOut with ontology_attached=false."
+          }
+        },
+        {
+          "name": "GET /api/v1/collections/{id}/files — List uploaded files",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/collections/{{collectionId}}/files",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "collections", "{{collectionId}}", "files"],
+              "query": [
+                { "key": "app_id", "value": "", "description": "Filter to one app's uploads. Omit for all files.", "disabled": true }
+              ]
+            },
+            "description": "List uploaded files for a collection grouped by app. Returns apps[] (app_id + count) and files[] with per-file store_type decisions (vector | vector_graph | pending), classify_source, and classify_confidence."
+          }
+        },
+        {
+          "name": "PATCH /api/v1/collections/{id}/files/store-type — Override",
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"filename\": \"report.pdf\",\n  \"store_type\": \"vector_graph\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/collections/{{collectionId}}/files/store-type",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "collections", "{{collectionId}}", "files", "store-type"]
+            },
+            "description": "Manually override the store_type for a single file (vector | vector_graph). Takes effect on the NEXT cognify run. 404 if the filename is not found in the collection."
+          }
+        }
+      ]
+    },
+    {
+      "name": "Ontology Converter",
+      "description": "Convert Excel/CSV/JSON ontology templates to OWL (.owl) or Turtle (.ttl) format for use with cognify. Workflow: (1) download a sample template, (2) fill in your domain classes and properties, (3) upload via /convert to get the OWL/TTL file, (4) attach to a collection via Store Routing > POST .../ontology.",
+      "item": [
+        {
+          "name": "GET /api/v1/ontology/templates/excel — Download Excel sample",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ontology/templates/excel",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "ontology", "templates", "excel"]
+            },
+            "description": "Download a sample Excel (.xlsx) ontology template with four sheets: Ontology (metadata: prefix, base_uri, title), Classes (name, label, comment, subclass_of), ObjectProperties (name, label, comment, domain, range), DataProperties (name, label, comment, domain, range). Best starting point for business users."
+          }
+        },
+        {
+          "name": "GET /api/v1/ontology/templates/csv — Download CSV sample",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ontology/templates/csv",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "ontology", "templates", "csv"]
+            },
+            "description": "Download a flat CSV template. Columns: type, name, label, comment, subclass_of, domain, range. type values: meta (ontology metadata row), class, object_property, data_property. Open in any spreadsheet app."
+          }
+        },
+        {
+          "name": "GET /api/v1/ontology/templates/json — Download JSON sample",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ontology/templates/json",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "ontology", "templates", "json"]
+            },
+            "description": "Download a structured JSON template with four top-level keys: ontology ({prefix, base_uri, title}), classes[], object_properties[], data_properties[]. Best for developers and automation pipelines."
+          }
+        },
+        {
+          "name": "POST /api/v1/ontology/convert → TTL (Turtle)",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                { "key": "file", "type": "file", "src": [], "description": "Filled template (.json, .csv, or .xlsx). Max 10 MB." }
+              ]
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ontology/convert?output_format=ttl",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "ontology", "convert"],
+              "query": [
+                { "key": "output_format", "value": "ttl", "description": "ttl = Turtle (recommended, compact + human-readable) | owl = RDF/XML" }
+              ]
+            },
+            "description": "Convert a filled ontology template (JSON/CSV/Excel) to Turtle (.ttl). Returns the .ttl file as a download. Response headers X-Ontology-Classes, X-Ontology-ObjectProperties, X-Ontology-DataProperties, X-Ontology-Triples report conversion stats. X-Ontology-Warnings carries a JSON array of non-blocking warnings (unknown XSD types, dangling references, etc.).\n\nError responses are structured JSON:\n- 415: unsupported_file_type (not .json/.csv/.xlsx)\n- 413: file_too_large (> 10 MB)\n- 422: empty_file | parse_error | validation_failed (contains errors[] + warnings[] + stats{})\n- 500: graph_build_failed | serialization_failed"
+          }
+        },
+        {
+          "name": "POST /api/v1/ontology/convert → OWL (RDF/XML)",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                { "key": "file", "type": "file", "src": [], "description": "Filled template (.json, .csv, or .xlsx). Max 10 MB." }
+              ]
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ontology/convert?output_format=owl",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "ontology", "convert"],
+              "query": [
+                { "key": "output_format", "value": "owl", "description": "owl = OWL/RDF XML (for OWL-aware tools: Protégé, OWL API) | ttl = Turtle" }
+              ]
+            },
+            "description": "Convert a filled ontology template to OWL/RDF XML (.owl). Suitable for OWL-aware tools (Protégé, OWL API). See the TTL variant for full error documentation."
+          }
+        }
+      ]
+    },
+    {
       "name": "Traces",
       "item": [
         {

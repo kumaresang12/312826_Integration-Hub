@@ -1276,6 +1276,116 @@
       color: var(--muted); font-size: 13px;
       pointer-events: none;
     }
+
+    /* ── Ontology Converter tab ──────────────────────────────────── */
+    #view-ontology {
+      flex-direction: column;
+      padding: 24px 28px;
+      overflow-y: auto;
+      gap: 20px;
+    }
+    .oc-section {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 20px 24px;
+    }
+    .oc-section h2 {
+      font-size: 14px;
+      font-weight: 700;
+      color: var(--text);
+      margin-bottom: 4px;
+    }
+    .oc-section .oc-hint {
+      font-size: 12px;
+      color: var(--muted);
+      margin-bottom: 16px;
+      line-height: 1.5;
+    }
+    .oc-tpl-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+      gap: 12px;
+    }
+    .oc-tpl-card {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 6px;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 14px 16px;
+    }
+    .oc-tpl-card .oc-tpl-icon { font-size: 22px; }
+    .oc-tpl-card .oc-tpl-name { font-size: 13px; font-weight: 600; color: var(--text); }
+    .oc-tpl-card .oc-tpl-desc { font-size: 11px; color: var(--muted); line-height: 1.4; }
+    .oc-tpl-card a.btn { align-self: flex-start; margin-top: 4px; font-size: 11px; padding: 4px 10px; }
+    .oc-convert-row {
+      display: flex;
+      align-items: flex-end;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .oc-convert-row .oc-field { display: flex; flex-direction: column; gap: 4px; }
+    .oc-convert-row .oc-field label { font-size: 11px; color: var(--muted); font-weight: 600; }
+    .oc-convert-row input[type="file"] {
+      font-size: 12px; color: var(--text);
+      background: var(--surface-2); border: 1px solid var(--border);
+      border-radius: 6px; padding: 5px 8px;
+    }
+    .oc-convert-row select {
+      font-size: 12px; color: var(--text);
+      background: var(--surface-2); border: 1px solid var(--border);
+      border-radius: 6px; padding: 5px 8px; min-width: 140px;
+    }
+    #oc-status {
+      font-size: 12px;
+      color: var(--muted);
+      min-height: 18px;
+      margin-top: 8px;
+    }
+    #oc-status.ok  { color: var(--success); }
+    #oc-status.err { color: var(--danger); }
+    #oc-preview-wrap {
+      display: none;
+      flex-direction: column;
+      gap: 10px;
+    }
+    #oc-preview-wrap.visible { display: flex; }
+    #oc-preview-toolbar {
+      display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+    }
+    #oc-preview-toolbar .oc-preview-meta { font-size: 11px; color: var(--muted); margin-left: auto; }
+    #oc-preview {
+      font-family: ui-monospace, Menlo, Consolas, monospace;
+      font-size: 11px;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 14px;
+      white-space: pre;
+      overflow: auto;
+      max-height: 380px;
+      color: var(--text);
+    }
+    .oc-attach-row {
+      display: flex;
+      align-items: flex-end;
+      gap: 12px;
+      flex-wrap: wrap;
+      margin-top: 6px;
+    }
+    .oc-attach-row .oc-field { display: flex; flex-direction: column; gap: 4px; }
+    .oc-attach-row .oc-field label { font-size: 11px; color: var(--muted); font-weight: 600; }
+    .oc-attach-row select {
+      font-size: 12px; color: var(--text);
+      background: var(--surface-2); border: 1px solid var(--border);
+      border-radius: 6px; padding: 5px 8px; min-width: 200px;
+    }
+    #oc-attach-status { font-size: 12px; color: var(--muted); min-height: 18px; margin-top: 6px; }
+    #oc-attach-status.ok  { color: var(--success); }
+    #oc-attach-status.err { color: var(--danger); }
   </style>
 </head>
 <body>
@@ -1292,6 +1402,7 @@
     <div class="tab" data-view="search">🔎 Search</div>
     <div class="tab" data-view="graph">⊕ Knowledge Graph</div>
     <div class="tab" data-view="traces">🔍 Traces</div>
+    <div class="tab" data-view="ontology">🧬 Ontology Converter</div>
     <div class="spacer"></div>
     <button id="theme-toggle" title="Toggle dark / light theme">🌙</button>
     <span id="upstream-status"><span class="dot"></span><span class="text">checking…</span></span>
@@ -1859,6 +1970,122 @@
         <div style="color:var(--text-dim)">Select a trace to inspect request / response.</div>
       </div>
     </div>
+  </div>
+
+  <!-- ════════════════════════════════════════════════════════════════
+       VIEW — ONTOLOGY CONVERTER
+       Convert Excel / CSV / JSON templates → OWL or Turtle ontology
+       ════════════════════════════════════════════════════════════════ -->
+  <div id="view-ontology" class="view">
+
+    <!-- Step 1 — Download a sample template -->
+    <div class="oc-section">
+      <h2>Step 1 — Download a sample template</h2>
+      <p class="oc-hint">
+        Choose a format, open the file, fill in your domain's classes and properties,
+        then upload it in Step 2. The Excel workbook is the easiest starting point for
+        business users; the JSON and CSV formats suit developers or automation pipelines.
+      </p>
+      <div class="oc-tpl-grid">
+        <div class="oc-tpl-card">
+          <span class="oc-tpl-icon">📗</span>
+          <span class="oc-tpl-name">Excel (.xlsx)</span>
+          <span class="oc-tpl-desc">
+            Four sheets: <b>Ontology</b> metadata, <b>Classes</b>,
+            <b>ObjectProperties</b>, <b>DataProperties</b>.
+            Best for business users.
+          </span>
+          <a class="btn" href="/api/v1/ontology/templates/excel" download>⬇ Download</a>
+        </div>
+        <div class="oc-tpl-card">
+          <span class="oc-tpl-icon">📄</span>
+          <span class="oc-tpl-name">CSV (.csv)</span>
+          <span class="oc-tpl-desc">
+            Flat file with a <code>type</code> column
+            (<code>meta</code> / <code>class</code> /
+            <code>object_property</code> / <code>data_property</code>).
+            Open in any spreadsheet app.
+          </span>
+          <a class="btn" href="/api/v1/ontology/templates/csv" download>⬇ Download</a>
+        </div>
+        <div class="oc-tpl-card">
+          <span class="oc-tpl-icon">📋</span>
+          <span class="oc-tpl-name">JSON (.json)</span>
+          <span class="oc-tpl-desc">
+            Structured object with <code>ontology</code>, <code>classes</code>,
+            <code>object_properties</code>, <code>data_properties</code> keys.
+            Best for developers and scripting.
+          </span>
+          <a class="btn" href="/api/v1/ontology/templates/json" download>⬇ Download</a>
+        </div>
+      </div>
+    </div>
+
+    <!-- Step 2 — Upload and convert -->
+    <div class="oc-section">
+      <h2>Step 2 — Upload your template and convert</h2>
+      <p class="oc-hint">
+        Select your filled template (.json, .csv, or .xlsx) and choose the output format.
+        Turtle (.ttl) is recommended — compact and human-readable.
+        OWL/RDF XML (.owl) is better for OWL-aware tools (Protégé, OWL API).
+      </p>
+      <div class="oc-convert-row">
+        <div class="oc-field">
+          <label>Template file</label>
+          <input type="file" id="oc-file" accept=".json,.csv,.xlsx,.xls" />
+        </div>
+        <div class="oc-field">
+          <label>Output format</label>
+          <select id="oc-format">
+            <option value="ttl">Turtle (.ttl) — recommended</option>
+            <option value="owl">OWL / RDF XML (.owl)</option>
+          </select>
+        </div>
+        <button class="btn" id="oc-convert-btn" type="button">⚙ Convert</button>
+      </div>
+      <div id="oc-status"></div>
+    </div>
+
+    <!-- Step 3 — Preview and download -->
+    <div class="oc-section" id="oc-result-section">
+      <h2>Step 3 — Preview and download</h2>
+      <p class="oc-hint">
+        Review the generated ontology below. Click <b>Download</b> to save the file,
+        then attach it to a collection in Step 4.
+      </p>
+      <div id="oc-preview-wrap">
+        <div id="oc-preview-toolbar">
+          <button class="btn" id="oc-download-btn" type="button">⬇ Download</button>
+          <button class="btn btn-ghost" id="oc-copy-btn" type="button">⎘ Copy</button>
+          <span class="oc-preview-meta" id="oc-preview-meta"></span>
+        </div>
+        <pre id="oc-preview"></pre>
+      </div>
+      <div id="oc-preview-empty" style="color:var(--muted);font-size:12px;">
+        Convert a template above to see the preview.
+      </div>
+    </div>
+
+    <!-- Step 4 — Attach to collection -->
+    <div class="oc-section" id="oc-attach-section">
+      <h2>Step 4 — Attach to a collection (optional)</h2>
+      <p class="oc-hint">
+        Attach the converted ontology directly to an existing collection so that
+        graph extraction during cognify uses your schema. You can also download the
+        file and attach it later via the Collections tab.
+      </p>
+      <div class="oc-attach-row">
+        <div class="oc-field">
+          <label>Collection</label>
+          <select id="oc-attach-collection">
+            <option value="">— select a collection —</option>
+          </select>
+        </div>
+        <button class="btn" id="oc-attach-btn" type="button" disabled>⬆ Attach to Collection</button>
+      </div>
+      <div id="oc-attach-status"></div>
+    </div>
+
   </div>
 
   <!-- D3 -->
@@ -4519,6 +4746,233 @@ _trTimer = setInterval(() => {
   if ($("tr-autorefresh").checked &&
       document.querySelector('.tab[data-view="traces"]').classList.contains("active")) refreshTraces();
 }, 2000);
+
+// ═══════════════════════════════════════════════════════════════════
+// ONTOLOGY CONVERTER
+// Convert JSON / CSV / Excel templates → OWL (.owl) or Turtle (.ttl)
+// ═══════════════════════════════════════════════════════════════════
+(function initOntologyConverter() {
+  // Converted file state
+  let _ocBlob = null;      // Blob of the converted ontology
+  let _ocFilename = null;  // Suggested download filename
+
+  const ocFile       = $("oc-file");
+  const ocFormat     = $("oc-format");
+  const ocConvertBtn = $("oc-convert-btn");
+  const ocStatus     = $("oc-status");
+  const ocPreviewWrap  = $("oc-preview-wrap");
+  const ocPreviewEmpty = $("oc-preview-empty");
+  const ocPreview    = $("oc-preview");
+  const ocPreviewMeta = $("oc-preview-meta");
+  const ocDownloadBtn = $("oc-download-btn");
+  const ocCopyBtn    = $("oc-copy-btn");
+  const ocAttachSel  = $("oc-attach-collection");
+  const ocAttachBtn  = $("oc-attach-btn");
+  const ocAttachStatus = $("oc-attach-status");
+
+  function _ocSetStatus(msg, kind) {
+    ocStatus.textContent = msg;
+    ocStatus.className = kind || "";
+  }
+
+  function _ocSetAttachStatus(msg, kind) {
+    ocAttachStatus.textContent = msg;
+    ocAttachStatus.className = kind || "";
+  }
+
+  function _ocShowPreview(text, filename) {
+    ocPreview.textContent = text;
+    ocPreviewMeta.textContent = filename + " · " + (text.length / 1024).toFixed(1) + " KB · " +
+      text.split("\n").length + " lines";
+    ocPreviewWrap.classList.add("visible");
+    ocPreviewEmpty.style.display = "none";
+  }
+
+  function _ocHidePreview() {
+    ocPreviewWrap.classList.remove("visible");
+    ocPreviewEmpty.style.display = "";
+  }
+
+  // ── Convert ──────────────────────────────────────────────────────
+  ocConvertBtn.addEventListener("click", async () => {
+    const f = ocFile.files && ocFile.files[0];
+    if (!f) { _ocSetStatus("Please select a template file (.json, .csv, or .xlsx).", "err"); return; }
+
+    const fmt = ocFormat.value;
+    ocConvertBtn.disabled = true;
+    ocConvertBtn.textContent = "Converting…";
+    _ocSetStatus("Uploading and converting…");
+    _ocBlob = null;
+    _ocFilename = null;
+    _ocHidePreview();
+    ocAttachBtn.disabled = true;
+    _ocSetAttachStatus("");
+
+    try {
+      const form = new FormData();
+      form.append("file", f);
+
+      const res = await fetch(
+        `${API}/api/v1/ontology/convert?output_format=${encodeURIComponent(fmt)}`,
+        { method: "POST", body: form }
+      );
+      if (!res.ok) {
+        const text = await res.text().catch(() => "");
+        let detail = text;
+        try {
+          const parsed = JSON.parse(text).detail;
+          if (parsed && typeof parsed === "object") {
+            // Structured error from the new validation layer
+            const msg = parsed.message || "Conversion failed";
+            const errors = Array.isArray(parsed.errors) && parsed.errors.length
+              ? "\n\nErrors:\n• " + parsed.errors.join("\n• ")
+              : "";
+            const warnings = Array.isArray(parsed.warnings) && parsed.warnings.length
+              ? "\n\nWarnings:\n• " + parsed.warnings.join("\n• ")
+              : "";
+            detail = msg + errors + warnings;
+          } else {
+            detail = parsed || text;
+          }
+        } catch (_) {}
+        throw new Error("HTTP " + res.status + ": " + detail);
+      }
+
+      const blob = await res.blob();
+      const stem = f.name.replace(/\.[^.]+$/, "");
+      const ext = fmt === "ttl" ? "ttl" : "owl";
+      const filename = stem + "." + ext;
+
+      // Read stats + warnings from response headers
+      const nClasses = res.headers.get("X-Ontology-Classes") || "?";
+      const nOp = res.headers.get("X-Ontology-ObjectProperties") || "?";
+      const nDp = res.headers.get("X-Ontology-DataProperties") || "?";
+      const nTriples = res.headers.get("X-Ontology-Triples") || "?";
+      const warningsHeader = res.headers.get("X-Ontology-Warnings");
+
+      _ocBlob = blob;
+      _ocFilename = filename;
+
+      // Read the text for preview
+      const text = await blob.text();
+      _ocShowPreview(text, filename);
+
+      const statsLine = `classes: ${nClasses} · obj-props: ${nOp} · data-props: ${nDp} · triples: ${nTriples}`;
+      _ocSetStatus("✓ Conversion successful — " + filename + " (" + statsLine + ")", "ok");
+
+      // Show warnings inline if any
+      if (warningsHeader) {
+        try {
+          const ws = JSON.parse(warningsHeader);
+          if (ws.length) {
+            const warnEl = $("oc-status");
+            warnEl.innerHTML = warnEl.innerHTML +
+              `<div style="margin-top:6px;color:var(--warn);font-size:11px;">
+                ⚠ ${ws.length} warning(s):
+                <ul style="margin:4px 0 0 16px;padding:0;">${ws.map(w => `<li>${escapeHtml(w)}</li>`).join("")}</ul>
+              </div>`;
+          }
+        } catch (_) {}
+      }
+
+      ocAttachBtn.disabled = false;
+    } catch (err) {
+      _ocSetStatus("✗ " + err.message, "err");
+      _ocHidePreview();
+    } finally {
+      ocConvertBtn.disabled = false;
+      ocConvertBtn.textContent = "⚙ Convert";
+    }
+  });
+
+  // ── Download ──────────────────────────────────────────────────────
+  ocDownloadBtn.addEventListener("click", () => {
+    if (!_ocBlob || !_ocFilename) return;
+    const url = URL.createObjectURL(_ocBlob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = _ocFilename;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+  });
+
+  // ── Copy to clipboard ─────────────────────────────────────────────
+  ocCopyBtn.addEventListener("click", async () => {
+    const text = ocPreview.textContent;
+    if (!text) return;
+    try {
+      await navigator.clipboard.writeText(text);
+      const prev = ocCopyBtn.textContent;
+      ocCopyBtn.textContent = "✓ Copied!";
+      setTimeout(() => { ocCopyBtn.textContent = prev; }, 1800);
+    } catch (_) {
+      toast("Clipboard not available — copy from the preview manually.", "error");
+    }
+  });
+
+  // ── Populate collection dropdown ──────────────────────────────────
+  async function _ocLoadCollections() {
+    ocAttachSel.innerHTML = '<option value="">— select a collection —</option>';
+    try {
+      if (!collections.length) await loadCollections();
+      for (const c of collections) {
+        const opt = document.createElement("option");
+        opt.value = c.id || c.name;
+        opt.textContent = c.name + (c.id ? " (" + c.id + ")" : "");
+        ocAttachSel.appendChild(opt);
+      }
+    } catch (_) {}
+  }
+
+  // ── Attach to collection ──────────────────────────────────────────
+  ocAttachBtn.addEventListener("click", async () => {
+    if (!_ocBlob || !_ocFilename) return;
+    const colId = ocAttachSel.value;
+    if (!colId) { _ocSetAttachStatus("Please select a collection first.", "err"); return; }
+
+    ocAttachBtn.disabled = true;
+    ocAttachBtn.textContent = "Attaching…";
+    _ocSetAttachStatus("Uploading ontology to collection…");
+
+    try {
+      const form = new FormData();
+      // Attach as a File with the correct extension so the EM router detects format
+      form.append("file", new File([_ocBlob], _ocFilename, { type: _ocBlob.type }));
+
+      const res = await fetch(
+        `${API}/api/v1/collections/${encodeURIComponent(colId)}/ontology`,
+        { method: "POST", body: form }
+      );
+      if (!res.ok) {
+        const text = await res.text().catch(() => "");
+        let detail = text;
+        try { detail = JSON.parse(text).detail || text; } catch (_) {}
+        throw new Error("HTTP " + res.status + ": " + detail);
+      }
+      const prof = await res.json();
+      const attached = prof.ontology_filename || _ocFilename;
+      _ocSetAttachStatus(
+        "✓ Ontology attached to collection — " + attached +
+        ". Re-run cognify to apply.", "ok"
+      );
+      toast("Ontology attached successfully.", "success");
+    } catch (err) {
+      _ocSetAttachStatus("✗ " + err.message, "err");
+      toast("Attach failed: " + err.message, "error");
+    } finally {
+      ocAttachBtn.disabled = false;
+      ocAttachBtn.textContent = "⬆ Attach to Collection";
+    }
+  });
+
+  // Load collections when the tab becomes active
+  const _origSwitch = window.switchToView;
+  window.switchToView = function(viewName) {
+    _origSwitch(viewName);
+    if (viewName === "ontology") _ocLoadCollections();
+  };
+
+})();
 
   </script>
 </body>

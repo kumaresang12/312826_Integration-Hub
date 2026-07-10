@@ -293,6 +293,174 @@
       ]
     },
     {
+      "name": "Store Routing & Ontology",
+      "description": "Per-collection store-routing profile, ontology template management, and per-file store-type overrides.",
+      "item": [
+        {
+          "name": "Get profile",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/v1/collections/{{collection_id}}/profile",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "collections", "{{collection_id}}", "profile"]
+            },
+            "description": "Read the store-routing profile: default_store_type, ontology_attached, ontology_filename, ontology_format, ontology_size, classifier_config."
+          }
+        },
+        {
+          "name": "Update profile",
+          "request": {
+            "method": "PUT",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"default_store_type\": \"vector_graph\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/api/v1/collections/{{collection_id}}/profile",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "collections", "{{collection_id}}", "profile"]
+            }
+          }
+        },
+        {
+          "name": "Attach ontology template",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                { "key": "file", "type": "file", "src": [], "description": ".owl / .ttl / .rdf / .n3 ontology file" }
+              ]
+            },
+            "url": {
+              "raw": "{{base_url}}/api/v1/collections/{{collection_id}}/ontology",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "collections", "{{collection_id}}", "ontology"]
+            },
+            "description": "Attach an OWL/Turtle ontology. Re-run cognify after attaching — the ontology is forwarded to upstream Cognee to guide entity-graph extraction."
+          }
+        },
+        {
+          "name": "Clear ontology template",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/v1/collections/{{collection_id}}/ontology",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "collections", "{{collection_id}}", "ontology"]
+            }
+          }
+        },
+        {
+          "name": "Override file store-type",
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"filename\": \"report.pdf\",\n  \"store_type\": \"vector_graph\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/api/v1/collections/{{collection_id}}/files/store-type",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "collections", "{{collection_id}}", "files", "store-type"]
+            },
+            "description": "Override a single file's store_type (vector | vector_graph). Applied on next cognify."
+          }
+        }
+      ]
+    },
+    {
+      "name": "Ontology Converter",
+      "description": "Convert Excel/CSV/JSON templates to OWL (.owl) or Turtle (.ttl) format. Structured error responses with errors[] and warnings[] lists.",
+      "item": [
+        {
+          "name": "Download Excel template",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/v1/ontology/templates/excel",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "ontology", "templates", "excel"]
+            }
+          }
+        },
+        {
+          "name": "Download CSV template",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/v1/ontology/templates/csv",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "ontology", "templates", "csv"]
+            }
+          }
+        },
+        {
+          "name": "Download JSON template",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/v1/ontology/templates/json",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "ontology", "templates", "json"]
+            }
+          }
+        },
+        {
+          "name": "Convert template → TTL",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                { "key": "file", "type": "file", "src": [] }
+              ]
+            },
+            "url": {
+              "raw": "{{base_url}}/api/v1/ontology/convert?output_format=ttl",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "ontology", "convert"],
+              "query": [
+                { "key": "output_format", "value": "ttl" }
+              ]
+            },
+            "description": "Upload a filled template (.json/.csv/.xlsx) and receive a Turtle (.ttl) ontology file. On error returns structured JSON: { error, message, errors[], warnings[], stats{} }."
+          }
+        },
+        {
+          "name": "Convert template → OWL",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                { "key": "file", "type": "file", "src": [] }
+              ]
+            },
+            "url": {
+              "raw": "{{base_url}}/api/v1/ontology/convert?output_format=owl",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "ontology", "convert"],
+              "query": [
+                { "key": "output_format", "value": "owl" }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
       "name": "Alerts",
       "item": [
         {

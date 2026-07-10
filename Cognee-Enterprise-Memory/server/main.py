@@ -17,7 +17,7 @@ from .alerts import router as alerts_router
 from .alerts.store import init_alerts_store
 from .config import settings
 from .rate_limit import RateLimitMiddleware
-from .routers import code_search, codify, collections, metrics, repos, search, traces
+from .routers import code_search, codify, collections, metrics, ontology_converter, repos, search, traces
 from .store import init_store, shutdown_store
 from .upstream import shutdown_upstream
 
@@ -139,6 +139,8 @@ def create_app() -> FastAPI:
     # /impact, /fix-plan = repo code-graph retrieval via upstream_ext.
     app.include_router(search.router)
     app.include_router(code_search.router)
+    # Ontology template converter — upload JSON/CSV/Excel → OWL or Turtle.
+    app.include_router(ontology_converter.router)
     # Alerts plane (persistence + lifecycle + detectors) — separate module.
     if settings.alerts_enabled:
         app.include_router(alerts_router.router)

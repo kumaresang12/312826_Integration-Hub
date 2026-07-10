@@ -592,7 +592,43 @@ async def cognify_with_policy_flow(collection_name: str, rec: dict[str, Any]) ->
             raise PolicyEngineError(f"cognify upstream re-add failed: {exc.detail}") from exc
 
     # 5. Cognify (real build)
-    result = await get_upstream().cognify(collection_name)
+    # Use the routed path so the collection's ontology template and per-file
+    # store_type decisions are honoured — same logic as _run_cognify() in
+    # collections.py, but called here to avoid a circular import.
+    ontology: tuple[bytes, str | None] | None = None
+    store_types: dict[str, str] = {}
+    default_store_type = settings.store_routing_default
+    try:
+        tpl = await em_store.get_ontology_template(collection_name)
+        if tpl is not None:
+            ontology = (tpl[0], tpl[2])  # (bytes, format_hint)
+        prof = await em_store.get_collection_profile(collection_name)
+        if prof and prof.get("default_store_type"):
+            default_store_type = prof["default_store_type"]
+        if settings.store_routing_enabled:
+            store_types = await em_store.get_file_store_types(collection_name) or {}
+    except Exception as exc:  # noqa: BLE001 — routing/ontology is best-effort
+        logger.warning(
+            "cognify_with_policy_flow %s: profile/routing load failed: %s",
+            collection_name, exc,
+        )
+
+    if ontology is not None or store_types:
+        # Routed cognify: passes ontology + per-file store_type map to upstream.
+        # Empty store_types map is fine — router falls back to default_store_type
+        # (vector_graph), so the ontology is still forwarded to all graph docs.
+        result = await get_upstream().cognify_routed(
+            collection_name,
+            store_types,
+            default_store_type=em_store.normalize_store_type(default_store_type),
+            ontology=ontology,
+        )
+        logger.info(
+            "cognify_with_policy_flow %s: routed cognify ontology=%s store_types=%d",
+            collection_name, ontology is not None, len(store_types),
+        )
+    else:
+        result = await get_upstream().cognify(collection_name)
 
     # 6. Finalize metadata (draft_uri -> NULL, final_uri set, pipeline_status='promoted')
     for fn, final_uri, ch in finalize_rows:

@@ -24,6 +24,8 @@ tree-sitter-language-pack>=0.4,<1.0
 #
 # Ontology parsing (relationship-weighted conformance scoring):
 rdflib>=7.0,<8.0
+# Excel template parsing for ontology converter (server/routers/ontology_converter.py):
+openpyxl>=3.1,<4.0
 # Text extraction for the SHAPE stage:
 pdfplumber>=0.11
 python-docx>=1.1
