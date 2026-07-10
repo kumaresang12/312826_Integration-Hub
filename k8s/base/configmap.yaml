@@ -64,10 +64,15 @@ data:
   KEYCLOAK_REALM: "${KEYCLOAK_REALM}"
   KEYCLOAK_TOKEN_AUDIENCE: "${KEYCLOAK_TOKEN_AUDIENCE}"
 
-  # Hub service client — used for OBO token exchange only
+  # Hub service client — fallback for OBO token exchange (used when no azp-specific entry is found)
 
   KEYCLOAK_CLIENT_ID: "${KEYCLOAK_CLIENT_ID}"
   KEYCLOAK_VERIFY_SSL: "true"
+
+  # Per-caller OBO client IDs — keyed by azp (hyphens → underscores, uppercase = env prefix)
+  # Secrets for these are in secret.yaml.
+  CANVAS_BACKEND_CORE_KEYCLOAK_CLIENT_ID: "${CANVAS_BACKEND_CORE_KEYCLOAK_CLIENT_ID}"
+  MARKETPLACE_BACKEND_CORE_KEYCLOAK_CLIENT_ID: "${MARKETPLACE_BACKEND_CORE_KEYCLOAK_CLIENT_ID}"
   # Allowed downstream audiences for token exchange
 
   TOKEN_EXCHANGE_AUDIENCES: "${TOKEN_EXCHANGE_AUDIENCES}"

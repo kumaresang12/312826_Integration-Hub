@@ -29,6 +29,7 @@ import time
 from typing import Any
 
 import httpx
+import jwt
 
 logger = logging.getLogger(__name__)
 
@@ -56,6 +57,21 @@ KEYCLOAK_REALM: str = os.getenv("KEYCLOAK_REALM", "eng-sandbox1")
 KEYCLOAK_CLIENT_ID: str = os.getenv("KEYCLOAK_CLIENT_ID", "canvas-backend-core")
 KEYCLOAK_CLIENT_SECRET: str = os.getenv("KEYCLOAK_CLIENT_SECRET", "")
 KEYCLOAK_VERIFY_SSL: bool = os.getenv("KEYCLOAK_VERIFY_SSL", "true").lower() != "false"
+
+
+def _get_client_credentials(azp: str) -> tuple[str, str]:
+    """Resolve (client_id, client_secret) for the given *azp* claim.
+
+    Looks for ``{PREFIX}_KEYCLOAK_CLIENT_ID`` / ``{PREFIX}_KEYCLOAK_CLIENT_SECRET``
+    env vars where PREFIX is the ``azp`` value with hyphens replaced by underscores
+    and converted to uppercase.  Falls back to ``KEYCLOAK_CLIENT_ID`` /
+    ``KEYCLOAK_CLIENT_SECRET`` when no azp-specific vars are set.
+    """
+    prefix = azp.replace("-", "_").upper()
+    return (
+        os.getenv(f"{prefix}_KEYCLOAK_CLIENT_ID") or KEYCLOAK_CLIENT_ID,
+        os.getenv(f"{prefix}_KEYCLOAK_CLIENT_SECRET") or KEYCLOAK_CLIENT_SECRET,
+    )
 
 _TOKEN_ENDPOINT: str = (
     f"{KEYCLOAK_URL}/realms/{KEYCLOAK_REALM}/protocol/openid-connect/token"
@@ -145,15 +161,27 @@ def _exchange_token(subject_token: str, audience: str) -> str:
     self-contained. Uses the service client credentials configured via the
     ``KEYCLOAK_*`` environment variables.
     """
-    if not KEYCLOAK_CLIENT_SECRET:
+    # Extract azp from the subject token (unverified — token is already validated upstream)
+    try:
+        _unverified = jwt.decode(
+            subject_token, algorithms=["RS256"], options={"verify_signature": False}
+        )
+        _azp = _unverified.get("azp", "")
+    except Exception:
+        _azp = ""
+    _client_id, _client_secret = _get_client_credentials(_azp)
+
+    if not _client_secret:
         raise ValueError(
-            "KEYCLOAK_CLIENT_SECRET is not set; cannot perform token exchange."
+            f"No client secret found for azp '{_azp}'. "
+            f"Set {_azp.replace('-', '_').upper()}_KEYCLOAK_CLIENT_SECRET "
+            "or KEYCLOAK_CLIENT_SECRET."
         )
 
     data = {
         "grant_type": "urn:ietf:params:oauth:grant-type:token-exchange",
-        "client_id": KEYCLOAK_CLIENT_ID,
-        "client_secret": KEYCLOAK_CLIENT_SECRET,
+        "client_id": _client_id,
+        "client_secret": _client_secret,
         "subject_token": subject_token,
         "subject_token_type": "urn:ietf:params:oauth:token-type:access_token",
         "requested_token_type": "urn:ietf:params:oauth:token-type:access_token",
