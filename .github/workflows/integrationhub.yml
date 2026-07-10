@@ -24,7 +24,7 @@ name: Integration Hub Build and Deploy
 run-name: Integration Hub Build and Deploy | env=${{ github.event.inputs.environment || 'n/a' }} | deploy=${{ github.event.inputs.deploy || 'false' }}
 on:
   # Uncomment this section when you are ready for a full automated build+deploy
-  # push:
+  push:
   #   branches:
   #     - main
   #     - dev
@@ -57,7 +57,7 @@ on:
           - dev01
           - demo01
           - sbeng01
-        default: "devops11"
+        default: "sbeng01"
 
       deploy:
         description: "Deploy to Kubernetes after build"
