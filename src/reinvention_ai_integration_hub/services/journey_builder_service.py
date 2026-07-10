@@ -5135,6 +5135,7 @@ class JourneyBuilderService:
                 # None — fall back to SKILL_SET to determine eligibility.
                 _skip_retrieval_forward_eng = False
                 _skip_retrieval_reverse_eng = False
+                _journey_subtype: str | None = None
                 _active_skill = getattr(request, "active_skill", None)
                 _is_journey_builder_flow = (
                     _active_skill == "nond_journey_builder"
@@ -5254,6 +5255,7 @@ class JourneyBuilderService:
                                     "has_sa_plan": _context_result.has_sa_plan,
                                     "selected_sa": _context_result.selected_sa,
                                     "method_one_retrieval": True,
+                                    "journey_subtype": _journey_subtype,
                                 },
                                 token=subject_token,
                             )
@@ -5323,6 +5325,7 @@ class JourneyBuilderService:
                                     "has_sa_plan": False,
                                     "selected_sa": None,
                                     "method_one_retrieval": False,
+                                    "journey_subtype": _journey_subtype,
                                 },
                                 token=subject_token,
                             )
@@ -5903,8 +5906,26 @@ class JourneyBuilderService:
                     # Build matching flags from journey subtype classification.
                     # Code Builder and Deployer agents are only eligible for
                     # forward-engineering journeys.
+                    # On subsequent turns (non-INDICATIVE_JOURNEY), the current-turn
+                    # classification does not run, so fall back to the value persisted
+                    # in indicative_context from the first turn.
+                    _from_indicative_ctx = (
+                        not _skip_retrieval_forward_eng
+                        and _prefetched_indicative_ctx is not None
+                        and _prefetched_indicative_ctx.get("journey_subtype") == "forward_eng"
+                    )
+                    _is_fwd_eng = _skip_retrieval_forward_eng or _from_indicative_ctx
+                    logger.info(
+                        "[AGENT_MATCHING] is_forward_eng=%s — "
+                        "current_turn_classification=%s, from_indicative_ctx=%s "
+                        "(persisted_journey_subtype=%s)",
+                        _is_fwd_eng,
+                        _skip_retrieval_forward_eng,
+                        _from_indicative_ctx,
+                        (_prefetched_indicative_ctx or {}).get("journey_subtype"),
+                    )
                     _matching_flags = {
-                        "is_forward_eng": _skip_retrieval_forward_eng,
+                        "is_forward_eng": _is_fwd_eng,
                     }
                     return await self._plan_parser.run_agent_matching_and_embed(
                         plan_steps=plan_steps,
