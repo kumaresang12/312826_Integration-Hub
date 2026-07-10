@@ -1841,6 +1841,47 @@ class JourneyBuilderService:
                     if isinstance(_approval_wf_state, WorkflowState)
                     else _approval_wf_state
                 )
+
+                # ── Guard: APPROVED / COMPLETE workflows are locked ──────────────
+                # If the workflow is already approved or complete, modifications
+                # (add phase, change step, etc.) must be blocked. Without this
+                # guard the request falls through to the LLM which generates a
+                # plausible-looking plan response but never updates the execution
+                # payload or the workflow record — silently giving the user a false
+                # impression that their change was applied.
+                _locked_states = {WorkflowState.APPROVED.value, WorkflowState.COMPLETE.value}
+                if _approval_wf_id and _approval_wf_state_val in _locked_states:
+                    _modify_keywords = re.compile(
+                        r"\b(add|remove|delete|modify|change|adjust|merge|split|reorder|replace"
+                        r"|insert|include|append|update|rename|move|swap|new phase|new step"
+                        r"|another phase|another step|extra phase|extra step)\b",
+                        re.IGNORECASE,
+                    )
+                    _last_user_msg_locked = next(
+                        (
+                            m.content or ""
+                            for m in reversed(request.messages)
+                            if m.role == "user"
+                        ),
+                        "",
+                    )
+                    if _modify_keywords.search(_last_user_msg_locked):
+                        _locked_msg = (
+                            f"The plan for workflow `{_approval_wf_id}` has already been "
+                            f"**approved** and cannot be modified. "
+                            "To make changes, please start a new journey or restore a previous "
+                            "plan version from the version history."
+                        )
+                        logger.info(
+                            "[PLANNING] Blocked modification attempt on %s workflow %s",
+                            _approval_wf_state_val,
+                            _approval_wf_id,
+                        )
+                        yield f"data: {json.dumps({'type': 'content', 'content': _locked_msg})}\n\n"
+                        yield f"data: {json.dumps(EventBuilder.create_stream_end_event(tenant_id=tenant_id, transaction_id=transaction_id, session_id=getattr(request, 'session_id', None), product_caller=product_caller, is_task_complete=False, task_name='planning', task_response='locked', total_time_ms=int((_plan_time.time() - _plan_start) * 1000), total_chunks=1, total_characters=len(_locked_msg)))}\n\n"
+                        yield "data: [DONE]\n\n"
+                        return
+
                 # Only classify intent when there is already a plan to approve/modify.
                 # If no plan exists yet, skip classification so the request falls
                 # through to the planning gate.
@@ -1964,6 +2005,58 @@ class JourneyBuilderService:
                                     yield f"data: {json.dumps(EventBuilder.create_stream_end_event(tenant_id=tenant_id, transaction_id=transaction_id, session_id=getattr(request, 'session_id', None), product_caller=product_caller, is_task_complete=False, task_name='planning', task_response='invalid_transition', total_time_ms=int((_plan_time.time() - _plan_start) * 1000), total_chunks=1, total_characters=len(err_text)))}\n\n"
                                     yield "data: [DONE]\n\n"
                                     return
+
+                                # ── Pre-approval gate: all steps must have agents mapped ──
+                                # Fetch the current execution payload (conversation first,
+                                # then workflow storage) and verify every step has a primary
+                                # agent or primary tool assigned.  If any step is unmapped the
+                                # workflow stays in THINKING — we never call approve() and we
+                                # surface a clear, actionable error so the user knows exactly
+                                # what to fix before they can proceed.
+                                _pre_payload = self._extract_matching_payload(
+                                    request.messages
+                                ) or getattr(current_wf, "execution_payload", None)
+
+                                if _pre_payload:
+                                    _pre_unmapped = self._find_unmapped_steps(_pre_payload)
+                                    if _pre_unmapped:
+                                        _unmapped_names = ", ".join(str(s) for s in _pre_unmapped)
+                                        _pre_block_msg = (
+                                            "Cannot approve the plan — the following steps still have "
+                                            "no agent assigned:\n\n"
+                                            f"**{_unmapped_names}**\n\n"
+                                            "Please assign an agent to every step before approving. "
+                                            "The plan remains in **THINKING** state."
+                                        )
+                                        _pre_block_event: dict = {
+                                            "type": "event",
+                                            "eventName": "approval_blocked",
+                                            "eventStatus": "blocked",
+                                            "eventMessage": "Approval blocked — unmapped steps",
+                                            "data": {
+                                                "workflow_id": workflow_id,
+                                                "reason": "unmapped_steps",
+                                                "unmapped_step_count": len(_pre_unmapped),
+                                                "unmapped_steps": _pre_unmapped,
+                                                "execution_payload": _pre_payload,
+                                            },
+                                        }
+                                        logger.warning(
+                                            "[PLANNING] Approval blocked for %s — unmapped steps: %s",
+                                            workflow_id,
+                                            _pre_unmapped,
+                                        )
+                                        yield f"data: {json.dumps({'type': 'content', 'content': _pre_block_msg})}\n\n"
+                                        yield f"data: {json.dumps(_pre_block_event)}\n\n"
+                                        yield f"data: {json.dumps(EventBuilder.create_stream_end_event(tenant_id=tenant_id, transaction_id=transaction_id, session_id=getattr(request, 'session_id', None), product_caller=product_caller, is_task_complete=False, task_name='planning', task_response='approval_blocked_unmapped', total_time_ms=int((_plan_time.time() - _plan_start) * 1000), total_chunks=1, total_characters=len(_pre_block_msg)))}\n\n"
+                                        yield "data: [DONE]\n\n"
+                                        return
+                                else:
+                                    logger.warning(
+                                        "[PLANNING] No execution_payload found before approve() for %s "
+                                        "— agent-mapping check skipped, proceeding with approval",
+                                        workflow_id,
+                                    )
 
                                 wf = _planning_svc.approve(workflow_id)
 

@@ -460,7 +460,7 @@ mcp_servers:
 
 # General Settings
 general_settings:
-  master_key: sk-12345 # Master key for authentication (API + Admin UI)
+  master_key: os.environ/LITELLM_MASTER_KEY # Master key for authentication (API + Admin UI)
   database_url: os.environ/DATABASE_URL # Optional: for logging/analytics
   store_model_in_db: true # Enable database storage for models and MCP servers
   supported_db_objects: ['mcp'] # Auto-load MCP servers from config to database

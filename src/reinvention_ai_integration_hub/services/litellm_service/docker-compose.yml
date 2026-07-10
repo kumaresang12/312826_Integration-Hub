@@ -52,9 +52,6 @@ services:
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
       LITELLM_LOG: DEBUG
 
-      # Model Storage
-      STORE_MODEL_IN_DB: 'false'
-
       # Provider API Keys (from .env)
       AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID}
       AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY}
