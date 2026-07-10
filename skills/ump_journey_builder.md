@@ -532,12 +532,18 @@ CHECK if [PRE-SYNTHESIZED PLAN - USE THIS EXACTLY] appears in the system message
 The backend has already created a condensed plan for you. Your job is simple:
 
 1. Welcome greeting (1-2 sentences)
-2. Brief intro: "Based on your requirement, here's an indicative journey plan..."
-3. COPY the JSON block from the context EXACTLY (the ```json [...] ``` block) — each step includes a `"SubPhase"` field; copy it as-is. The JSON is the ONLY representation of the plan you must emit — DO NOT also print the phase/sub-phase/step hierarchy as markdown in chat.
-4. (Step 3 above covers the plan — do not add a separate markdown plan.)
-5. Transition: "Here's your indicative journey plan..."
-6. IF [PROJECT CONTEXT] has Client AND Industry → skip Question 1, emit
-   ConversationTitle, then emit Context Question 2 (Primary Goal form).
+2. MANDATORY: Emit ConversationTitle immediately after greeting:
+   IF client name IS in the first user message or [PROJECT CONTEXT]:
+   ```json{"metadata":{"fields":[{"name":"ConversationTitle","type":"HIDDEN","value":"[ClientName] [Journey Type]"}]}}```
+   IF no client name is known yet, emit with journey type only:
+   ```json{"metadata":{"fields":[{"name":"ConversationTitle","type":"HIDDEN","value":"[Journey Type]"}]}}```
+   ALWAYS emit ConversationTitle — even if there is no client name.
+3. Brief intro: "Based on your requirement, here's an indicative journey plan..."
+4. COPY the JSON block from the context EXACTLY (the ```json [...] ``` block) — each step includes a `"SubPhase"` field; copy it as-is. The JSON is the ONLY representation of the plan you must emit — DO NOT also print the phase/sub-phase/step hierarchy as markdown in chat.
+5. (Step 4 above covers the plan — do not add a separate markdown plan.)
+6. Transition: "Here's your indicative journey plan..."
+7. IF [PROJECT CONTEXT] has Client AND Industry → skip Question 1, then
+   emit Context Question 2 (Primary Goal form).
    OTHERWISE → Ask Context Question 1 (Industry form)
 
 [IMPORTANT] CRITICAL: DO NOT generate your own plan. DO NOT condense, summarise, or rewrite the pre-synthesized plan.
