@@ -666,7 +666,7 @@ class FormMetadataExtractor:
         """
         Find the active workflow_id for this request by scanning the
         conversation history for workflow_id markers embedded in assistant
-        messages (e.g. ``<!-- workflow_id: `j-xxx` -->``).
+        messages (e.g. ``<!-- workflow_id: `WF_123456_12` -->``).
 
         Returns the most-recent workflow_id found, or ``None`` if no
         workflow exists in the conversation (→ new journey).
@@ -674,19 +674,19 @@ class FormMetadataExtractor:
 
         # Strategy 1: Scan conversation for explicit workflow_id markers.
         # Supports the current comment tag format:
-        #   <!-- workflow_id: `j-8646a107225d` -->
+        #   <!-- workflow_id: `WF_123456_12` -->
         # and JSON/event payload patterns containing "workflow_id".
         explicit_patterns = [
             re.compile(
-                r"<!--\s*workflow_id\s*:\s*`?([A-Za-z0-9][A-Za-z0-9_-]*)`?\s*-->",
+                r"<!--\s*workflow_id\s*:\s*`?(WF_\d{6}_\d{2})`?\s*-->",
                 re.IGNORECASE,
             ),
             re.compile(
-                r"[\"']workflow_id[\"']\s*:\s*[\"']([A-Za-z0-9][A-Za-z0-9_-]*)[\"']",
+                r"[\"']workflow_id[\"']\s*:\s*[\"'](WF_\d{6}_\d{2})[\"']",
                 re.IGNORECASE,
             ),
             re.compile(
-                r"workflow_id\s*:\s*`?([A-Za-z0-9][A-Za-z0-9_-]*)`?",
+                r"workflow_id\s*:\s*`?(WF_\d{6}_\d{2})`?",
                 re.IGNORECASE,
             ),
         ]
@@ -703,12 +703,10 @@ class FormMetadataExtractor:
                 m = pattern.search(_txt)
                 if not m:
                     continue
-                candidate = m.group(1)
-                if candidate.startswith(("j-", "wf-")):
-                    return candidate
+                return m.group(1)
 
-        # Strategy 2: Legacy pattern scan for wf- IDs in assistant text.
-        pattern = re.compile(r"`?(wf-[0-9a-f]{12})`?", re.IGNORECASE)
+        # Strategy 2: Fallback scan for WF_123456_12 pattern in assistant text.
+        pattern = re.compile(r"`?(WF_\d{6}_\d{2})`?", re.IGNORECASE)
         for msg in reversed(request.messages):
             _txt = (
                 msg.text_content

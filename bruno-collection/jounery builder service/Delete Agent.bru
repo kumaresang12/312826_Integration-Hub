@@ -1,0 +1,40 @@
+meta {
+  name: Delete Agent
+  type: http
+  seq: 10
+}
+
+delete {
+  url: http://localhost:8001/v1/agents/{{agent_id}}
+  body: none
+  auth: none
+}
+
+headers {
+  tenant-id: ihtenant1
+  accept: application/json
+  Authorization: Bearer {{token}}
+}
+
+vars:pre-request {
+  agent_id: o2c-analyze-customer-sentiment
+}
+
+settings {
+  encodeUrl: true
+  timeout: 0
+}
+
+tests {
+  test("Status code is 200", function() {
+    expect(res.status).to.equal(200);
+  });
+
+  test("Response has agent_id", function() {
+    expect(res.body.agent_id).to.be.a('string');
+  });
+
+  test("Status is deleted", function() {
+    expect(res.body.status).to.equal('deleted');
+  });
+}

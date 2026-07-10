@@ -140,6 +140,7 @@ class WorkflowMatchingService:
         tenant_id: str,
         model_name: Optional[str] = None,
         active_skill: Optional[str] = None,
+        matching_flags: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         """
         Return serialisable matches using single-shot LLM agent matching.
@@ -156,6 +157,11 @@ class WorkflowMatchingService:
         When the skill maps to a pinned primary agent in
         ``_SKILL_TO_PINNED_PRIMARY_AGENT``, every step's ``primaryAgent``
         is overridden to that agent id.
+
+        ``matching_flags`` is an optional dict of boolean flags that control
+        agent eligibility filtering before the LLM call. Currently supported:
+        - ``is_forward_eng`` (bool): When True, Code Builder and Deployer
+          agents are eligible. When False/absent they are excluded.
         """
         # Route to hybrid matcher if configured
         if AGENT_MATCHING_STRATEGY == "hybrid":
@@ -180,6 +186,7 @@ class WorkflowMatchingService:
                 tenant_id=tenant_id,
                 steps=steps,
                 model_override=model_name,
+                matching_flags=matching_flags,
             )
         except HybridAgentMatcherError:
             raise

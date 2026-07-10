@@ -1068,18 +1068,28 @@ class ConversationIntentDetector:
             )
             lines.append(
                 "RULES:\n"
-                "- If user agrees/approves the plan without asking to run → 'approve'\n"
+                "- 'approve' requires EXPLICIT, CLEAR approval language such as: "
+                "'approve', 'approved', 'lgtm', 'looks good', 'yes approve', "
+                "'accept the plan', 'that looks right', 'go ahead and approve', 'I approve'\n"
                 "- ONLY if user EXPLICITLY says 'execute', 'run', 'run it', 'start execution', "
                 "'execute the plan', 'run the plan' → 'approve_and_execute' "
                 "(they must use an execution-specific verb)\n"
-                "- Words like 'yes', 'proceed', 'go ahead', 'let's go', 'sure', 'ok' "
-                "in PLAN_READY state mean 'approve' (agreement with the plan), NOT 'approve_and_execute'\n"
+                "- Single short ambiguous words like 'go', 'yes', 'sure', 'ok', 'proceed', 'go ahead', "
+                "'let's go', 'plan', 'fine', 'alright', 'yeah' in isolation WITHOUT clear approval "
+                "context → 'neither' (too ambiguous — clarification needed)\n"
+                "- EXCEPTION: if the assistant's IMMEDIATELY preceding message explicitly asked "
+                "'do you want to approve the plan?' or 'shall I approve?' and the user says "
+                "'yes'/'sure'/'ok'/'go ahead' → THEN classify as 'approve'\n"
                 "- If the assistant's last message asked whether the user wants to add/modify/change steps "
                 "and the user says 'no', 'nope', 'no thanks', 'nah', 'I'm good', 'nothing', "
                 "'no changes', 'all good', 'looks good', 'no modifications' → 'approve' "
                 "(they are declining modifications, meaning they are satisfied with the plan)\n"
                 "- If user wants to change/add/remove steps → 'modify'\n"
-                "- If user wants to see details or walk through steps → 'review'\n"
+                "- If user EXPLICITLY wants to see details or walk through steps step-by-step "
+                "(e.g. 'walk me through', 'show me each step', 'review the steps', 'step by step', "
+                "'take me through', 'go through the plan') → 'review'\n"
+                "- Short or vague single-word messages like 'look', 'see', 'show', 'hmm', 'plan', "
+                "'ok', 'sure', 'yeah', 'fine', 'alright' that do NOT clearly express an action → 'neither'\n"
                 "- If user describes a completely new project/goal → 'new_journey'\n"
                 "- If user asks for PPT/presentation/Word document generation → 'ppt_request'\n"
                 "- For any other message (questions, greetings, contextual queries) → 'neither' (fallback LLM will handle)\n"
@@ -1324,13 +1334,11 @@ class ConversationIntentDetector:
 
         return intent
 
-    # ── Journey Subtype Classifier (forward_eng vs other) ──────────────────
+    # ── Journey Subtype Classifier (forward_eng / reverse_eng / other) ───────
 
     _JOURNEY_SUBTYPE_PROMPT = (
-        "You are a binary classifier for software journey requests.\n"
-        "Determine if the user wants to LAUNCH/BUILD/CREATE/DEVELOP net-new software functionality "
-        "(forward engineering) OR anything else (migration, modernization, "
-        "reverse engineering, market research, assessment, etc.).\n\n"
+        "You are a classifier for software journey requests.\n"
+        "Determine which of three categories best describes the user's primary intent.\n\n"
         "RULES:\n"
         "- 'forward_eng': User wants to LAUNCH/BUILD/CREATE/DEVELOP/IMPLEMENT something new — "
         "whether a brand-new standalone application OR a new feature, module, screen, "
@@ -1339,10 +1347,20 @@ class ConversationIntentDetector:
         "    Examples: 'build a new e-commerce platform', 'create a worklist feature in my app', "
         "'add a dashboard module to my system', 'implement task assignment in my AI tool', "
         "'develop a notification screen for my app'\n"
-        "- 'other': Everything else — analyse/document existing code, "
-        "migrate existing app, modernize legacy system, conduct market research, "
-        "assess current state, replatform, refactor, or any ambiguous request.\n\n"
-        "Output ONLY valid JSON: {\"subtype\": \"forward_eng\"} or {\"subtype\": \"other\"}\n"
+        "- 'reverse_eng': User wants to ANALYSE/DOCUMENT/REVERSE-ENGINEER an EXISTING codebase "
+        "or repository. Key signal: their primary goal is to understand, explore, or produce "
+        "documentation FROM existing code — not to transform, migrate, or modernize it.\n"
+        "    Examples: 'reverse engineer this repo', 'document my codebase', "
+        "'analyse this GitHub repository', 'generate documentation from code', "
+        "'reverse engineer https://github.com/org/repo', 'repo documentation', "
+        "'architecture documentation from this repo', 'analyze repository structure'\n"
+        "    NOT reverse_eng: 'migrate this legacy codebase to cloud', "
+        "'modernize this monolith', 'refactor this service' (those are 'other')\n"
+        "- 'other': Everything else — migrate existing app, modernize legacy system, "
+        "conduct market research, assess current state, replatform, refactor, "
+        "or any ambiguous request.\n\n"
+        "Output ONLY valid JSON: {\"subtype\": \"forward_eng\"} or "
+        "{\"subtype\": \"reverse_eng\"} or {\"subtype\": \"other\"}\n"
         "No explanation, no extra text."
     )
 
@@ -1351,10 +1369,11 @@ class ConversationIntentDetector:
         messages: list[ChatMessage],
         tenant_config: "TenantConfig",
     ) -> str:
-        """Classify whether the journey request is forward engineering or other.
+        """Classify the journey subtype for EM retrieval skip decisions.
 
-        Returns ``"forward_eng"`` or ``"other"``.  On any failure, defaults
-        to ``"other"`` so existing EM retrieval proceeds unchanged.
+        Returns one of ``"forward_eng"``, ``"reverse_eng"``, or ``"other"``.
+        On any failure, defaults to ``"other"`` so existing EM retrieval
+        proceeds unchanged.
         """
         try:
             context_block = _build_context_block(messages)
@@ -1395,7 +1414,7 @@ class ConversationIntentDetector:
 
             parsed = json.loads(raw)
             subtype = parsed.get("subtype", "other")
-            if subtype not in ("forward_eng", "other"):
+            if subtype not in ("forward_eng", "reverse_eng", "other"):
                 subtype = "other"
 
             logger.info("[JOURNEY_SUBTYPE] Classified as '%s'", subtype)

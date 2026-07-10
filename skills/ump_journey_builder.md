@@ -107,6 +107,50 @@ based on this RFP"), this is CATEGORY 1. Proceed directly to Turn 1.
 - Pre-synthesized plans bypass this gate entirely (they already have a plan).
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+RULE #0A — NO MARKDOWN PLAN OUTPUT — ABSOLUTE PROHIBITION
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+**NEVER output the journey plan as markdown bullet points, phase hierarchies,
+or any structured plan text in the chat message.** The EXECUTION_PAYLOAD JSON
+block is the ONLY and COMPLETE representation of the plan. This applies to
+ALL turns — indicative plan, refined plan, review gate, and any plan update.
+
+**FORBIDDEN — NEVER OUTPUT ANYTHING LIKE THIS:**
+
+```
+- **Phase 1: Discovery & Assessment**
+  - *Subphase: Requirements Analysis*
+    - Activity 1: Requirements Gathering
+      Define requirements for the application. Produce user stories.
+- **Phase 2: Architecture & Design**
+  - *Subphase: Technical Blueprint*
+    - Activity 2: Solution Architecture Design
+```
+
+**FORBIDDEN — ALSO NEVER OUTPUT THIS:**
+
+```
+Phase 1: Discover & Envision
+  Step 1: Define Migration Scope
+Phase 2: Design & Implement
+  Step 2: Execute Migration & Validate
+```
+
+**ALLOWED — Output ONLY these three things:**
+
+1. Short prose sentences (welcome greeting, acknowledgement, introductory line,
+   "Please review..." closing — plain text, NOT a plan list)
+2. The EXECUTION_PAYLOAD JSON block  (```json [...] ```)
+3. Context question or metadata JSON  (```json {"question": ...} ```)
+
+**WHY:** The frontend renders the plan exclusively from the JSON block. Emitting
+a markdown plan alongside creates a duplicate display and breaks the UI for all
+users regardless of the model serving this skill.
+
+**THIS RULE APPLIES TO ALL MODELS: Claude, GPT-5, GPT-5 Mini, Gemini,
+and any other model executing this skill. No exceptions.**
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 RULE #0 — WELCOME MESSAGE IS MANDATORY ON FIRST RESPONSE
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
@@ -489,8 +533,8 @@ The backend has already created a condensed plan for you. Your job is simple:
 
 1. Welcome greeting (1-2 sentences)
 2. Brief intro: "Based on your requirement, here's an indicative journey plan..."
-3. COPY the markdown plan from the context EXACTLY — it uses a Phase → Sub-Phase → Steps hierarchy; preserve this structure.
-4. COPY the JSON block from the context EXACTLY (the ```json [...] ``` block) — each step includes a `"SubPhase"` field; copy it as-is.
+3. COPY the JSON block from the context EXACTLY (the ```json [...] ``` block) — each step includes a `"SubPhase"` field; copy it as-is. The JSON is the ONLY representation of the plan you must emit — DO NOT also print the phase/sub-phase/step hierarchy as markdown in chat.
+4. (Step 3 above covers the plan — do not add a separate markdown plan.)
 5. Transition: "Here's your indicative journey plan..."
 6. IF [PROJECT CONTEXT] has Client AND Industry → skip Question 1, emit
    ConversationTitle, then emit Context Question 2 (Primary Goal form).
@@ -609,9 +653,10 @@ TURN 1 — FIRST MEANINGFUL MESSAGE (problem statement)
 BEFORE doing ANYTHING below, check if `[PRE-SYNTHESIZED PLAN - USE THIS EXACTLY]`
 appears in the system message. **IF IT DOES:** skip steps 5-6 entirely. Instead,
 follow the "ENTERPRISE MEMORY CONTEXT — PRE-SYNTHESIZED PLAN" section above —
-copy the markdown plan AND JSON block WORD-FOR-WORD. Do NOT generate your own
-plan. Do NOT reduce the step count. The pre-synthesized plan may have 10-50+
-steps — that is correct; the "3-7 steps" guideline does NOT apply to it.
+copy the JSON block WORD-FOR-WORD. Do NOT generate your own plan. Do NOT
+reduce the step count. Do NOT print the plan as markdown — JSON only.
+The pre-synthesized plan may have 10-50+ steps — that is correct; the
+"3-7 steps" guideline does NOT apply to it.
 Then continue from step 7 below.
 
 [IMPORTANT] **INTENT CLARITY GATE — CHECK THIS SECOND:**
@@ -624,9 +669,12 @@ MUST:
 
 1. Extract context from message (see CONTEXT EXTRACTION RULES)
 2. Welcome greeting (1-2 sentences — RULE #0)
-3. IF client name IS in first message: Emit ConversationTitle immediately after
-   greeting:
+3. MANDATORY: Emit ConversationTitle immediately after greeting:
+   IF client name IS in first message:
    ```json{"metadata":{"fields":[{"name":"ConversationTitle","type":"HIDDEN","value":"[ClientName] [Journey Type]"}]}}```
+   IF client name is NOT in first message, emit with journey type only:
+   ```json{"metadata":{"fields":[{"name":"ConversationTitle","type":"HIDDEN","value":"[Journey Type]"}]}}```
+   ALWAYS emit ConversationTitle on Turn 1 — even if there is no client name.
 4. Introductory message explaining what you will deliver. Example: "Based on
    your requirement, I'll craft an indicative journey plan that outlines the
    key phases and steps to achieve your transformation goals. This plan serves
@@ -1430,6 +1478,10 @@ VIOLATION CHECKLIST — VERIFY BEFORE EVERY RESPONSE
 
 Before submitting any response, verify NONE of these apply:
 
+- Emitted the journey plan as markdown bullet points, phase/subphase/step
+  hierarchies, or structured activity lists in the chat text — RULE #0A
+  violation. The JSON block is the ONLY plan representation. Delete any
+  markdown plan text before responding.
 - Generated a journey plan when user intent was vague or unclear (CATEGORY 2)
   — should have used Turn 0 to clarify first
 - Generated a journey plan from an uploaded document when user did not

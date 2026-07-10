@@ -24,19 +24,19 @@ headers {
 body:json {
   {
     "assetType": "Agent",
+    "contributionId": "b548f7d7-67d7-43db-9cc2-4e8aaaae72c4",
     "contributionType": "Deployed",
-    "stepName": "Author Agent",
+    "assetName": "Author Agent",
     "description": "Authors and generates email drafts or response communications for invoice processing based on success and rejection reasons",
     "version": "1.0.0",
     "publisher": "SynOps I2P Team",
-    "domain": ["Finance", "Invoice Processing"],
-    "department": "Finance & Accounting",
+    "active": true,
     "capabilities": ["I2P"],
     "integration": ["Azure OpenAI", "PostgreSQL", "LangGraph"],
-    "category": [
-      { "name": "Industry", "values": ["Cross-Industry", "Finance"] },
-      { "name": "Function", "values": ["Invoice Processing"] }
-    ],
+    "a2acompliant": true,
+    "agentasMCP": false,
+    "authType": "oauth",
+    "hasUI": false,
     "usecases": [
       {
         "title": "Invoice Status Email Generation",
@@ -47,34 +47,13 @@ body:json {
         "description": "Creates contextual email drafts based on the selected workflow type and processing outcomes."
       }
     ],
-    "roiAndValue": {
-      "businessOutcomes": {
-        "expectedBusinessOutcome": "Reduce manual email drafting time by 80%.",
-        "problemBeingSolved": "Invoice processors manually draft emails for each processing outcome."
-      },
-      "pricing": {
-        "pricingModel": "Based",
-        "pricePerRun": "$0.15",
-        "estimatedRunsPerMonth": "15000"
-      }
-    },
-    "performance_stats": [
-      { "label": "Average Response Time", "value": "3-5 seconds" }
-    ],
-    "catalogPolicies": {
-      "metaData": {
-        "tagsAndkeywords": "author, email, rejection, I2P"
-      }
-    },
     "input_output": {
       "input": {
         "methods": ["POST"],
         "content_type": "application/json",
-        "input_prompt": {
-          "chat_test": {
-            "endpoint": "https://synops-dev.api.accenture.com/i2p-a2a/author",
-            "method": "POST"
-          }
+        "sample_request": {
+          "method": "POST",
+          "request_body": { "message": "message/send" }
         },
         "input_parameters": {
           "required": [
@@ -82,31 +61,31 @@ body:json {
             { "name": "urn_no", "type": "Integer", "description": "Universal Reference Number." }
           ]
         }
+      },
+      "output": {
+        "output_schema": {
+          "properties": {
+            "response": { "type": "string", "description": "Generated email draft." }
+          },
+          "required": ["response"]
+        }
       }
     },
-    "deployment": {
-      "service_endpoint": {
-        "base_url": "https://synops-dev.api.accenture.com/i2p-a2a/author",
-        "protocol": "https",
-        "port": "443",
-        "timeout": { "connect_seconds": "10", "read_seconds": "120" },
-        "retry_policy": { "max_attempts": "3", "backoff_multiplier": "2", "initial_delay_seconds": "1" }
-      },
-      "health": {
-        "readiness": { "path": "https://synops-dev.api.accenture.com/i2p-a2a/api/healthcheck", "method": "GET" }
-      },
-      "hasUI": {
-        "enabled": "false",
-        "config": {
+    "agentdetails": {
+      "url": "https://synops-dev.api.accenture.com/i2p-a2a/api/a2a/author",
+      "method": "POST"
+    },
+    "agentcarddetails": {
+      "agentAsA2A": {
+        "enabled": true,
+        "server": {
+          "agent_card_path_url": "https://synops-dev.api.accenture.com/i2p-a2a/.well-known/agent-card.json",
           "authentication": {
-            "type": "jwt",
-            "required": "true",
-            "headerName": "Authorization",
-            "prefix": "Bearer",
-            "tokenEndpoint": "https://login.microsoftonline.com/f3211d0e-125b-42c3-86db-322b19a65a22/oauth2/v2.0/token",
-            "grantType": "client_credentials",
-            "clientId": "d2684abb-ca50-4c2a-9db1-296f054e220b",
-            "scope": "api://d2684abb-ca50-4c2a-9db1-296f054e220b/.default"
+            "enabled": true,
+            "type": "oauth",
+            "headers": {
+              "Content-Type": "application/json"
+            }
           }
         }
       }
@@ -128,8 +107,8 @@ tests {
     expect(res.body.agent_id).to.be.a('string');
   });
 
-  test("Agent ID is auto-generated", function() {
-    expect(res.body.agent_id).to.equal('i2p-author-agent');
+  test("Agent ID is the contributionId", function() {
+    expect(res.body.agent_id).to.equal('b548f7d7-67d7-43db-9cc2-4e8aaaae72c4');
   });
 
   test("Status is created", function() {

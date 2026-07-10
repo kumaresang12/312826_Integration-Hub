@@ -267,7 +267,8 @@ and ask the next question. All refinement happens ONCE after step-refining is co
 ### OUTPUT FORMAT
 
 **During Planning:**
-- Journey plan in standard phase/step format
+- Journey plan emitted as EXECUTION_PAYLOAD JSON only — do NOT render the
+  phase/sub-phase/step hierarchy as markdown in chat
 - EXECUTION_PAYLOAD JSON with Execution_Mode + Tool_Chain
 - XML metadata forms for context gathering
 

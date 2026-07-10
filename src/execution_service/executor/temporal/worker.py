@@ -22,7 +22,7 @@ from temporalio.worker.workflow_sandbox import (
     SandboxRestrictions,
 )
 
-from .activities import resolve_and_execute_step
+from .activities import finalize_journey_execution, resolve_and_execute_step
 from .planning_workflow import PlanningWorkflow
 from .workflow import JourneyExecutionWorkflow
 
@@ -197,7 +197,7 @@ class EmbeddedTemporalWorker:
                 self._client,
                 task_queue=queue,
                 workflows=[JourneyExecutionWorkflow],
-                activities=[resolve_and_execute_step],
+                activities=[finalize_journey_execution, resolve_and_execute_step],
                 max_concurrent_activities=self._max_concurrent_activities,
                 max_concurrent_workflow_task_polls=self._max_concurrent_workflow_tasks,
                 workflow_runner=self._workflow_runner,

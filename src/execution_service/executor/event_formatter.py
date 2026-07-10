@@ -126,7 +126,41 @@ def format_step_event_as_sse(event: StepEvent, tenant_id: str) -> str:
         emit_control_team_event(lifecycle_event)
         return EventBuilder.format_as_sse(lifecycle_event)
 
-    # ── HITL events ────────────────────────────────────────────────────────
+    # ── Manual pause / resume events ──────────────────────────────────────
+
+    if event_type == "execution_paused":
+        hitl_ctx = event.hitl_context or {}
+        lifecycle_event: dict[str, Any] = {
+            "type": "event",
+            "eventName": "journey_lifecycle",
+            "eventStatus": "journey_run_paused",
+            "eventMessage": event.message or "Journey paused manually",
+            "data": {
+                "timestamp": ts,
+                "message": event.message,
+                "pause_type": hitl_ctx.get("pause_type", "manual"),
+                "next_step_id": hitl_ctx.get("next_step_id"),
+                "next_step_name": hitl_ctx.get("next_step_name"),
+            },
+        }
+        emit_control_team_event(lifecycle_event)
+        return EventBuilder.format_as_sse(lifecycle_event)
+
+    if event_type == "execution_resumed":
+        lifecycle_event: dict[str, Any] = {
+            "type": "event",
+            "eventName": "journey_lifecycle",
+            "eventStatus": "journey_run_resumed",
+            "eventMessage": event.message or "Journey resumed",
+            "data": {
+                "timestamp": ts,
+                "message": event.message,
+            },
+        }
+        emit_control_team_event(lifecycle_event)
+        return EventBuilder.format_as_sse(lifecycle_event)
+
+    # ── HITL events ────────────────────────────────────────────
 
     if event_type == "execution_awaiting_selection":
         # Sent once at workflow start during the 30 s selection window.
@@ -339,6 +373,15 @@ def format_step_event_as_sse(event: StepEvent, tenant_id: str) -> str:
                 image_url = (event.result.metadata or {}).get("image_url")
                 if image_url:
                     lifecycle_event["image_url"] = image_url
+                # Additive verbose flag: when the full agent response is stored
+                # externally (MinIO stream-collect or agent self-upload), expose
+                # the marker + presigned URL so the UI fetches it on demand.
+                # Purely additive - no existing SSE field is changed.
+                verbose_info = (event.result.metadata or {}).get(
+                    "verbose"
+                ) or getattr(event.result, "verbose", None)
+                if verbose_info:
+                    lifecycle_event["verbose"] = verbose_info
 
             emit_control_team_event(lifecycle_event)
             return EventBuilder.format_as_sse(lifecycle_event)

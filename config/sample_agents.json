@@ -2883,62 +2883,47 @@
           "Content-Type": "application/json",
           "Accept": "application/json"
         },
-        "timeout": 900
+        "timeout": 3600
       },
       "input_schema": {
-        "repoUrl": {
-          "type": "string",
-          "required": true,
-          "description": "Git repository URL (GitLab or GitHub) to clone and analyse"
-        },
-        "branch": {
-          "type": "string",
-          "required": true,
-          "default": "main",
-          "description": "Branch to checkout for analysis"
-        },
-        "token": {
-          "type": "string",
-          "required": true,
-          "description": "Personal access token for authenticating with the Git provider"
-        },
-        "userIntent": {
-          "type": "string",
-          "required": true,
-          "description": "The documentation generation intent or instruction from the user"
-        },
-        "options": {
+        "source": {
           "type": "object",
           "required": true,
-          "description": "Optional flags controlling documentation output sections",
+          "description": "Source repository details for cloning and analysis",
           "properties": {
-            "includeDiagrams": {
-              "type": "boolean",
-              "default": true,
-              "description": "Whether to include architecture and flow diagrams"
+            "url": {
+              "type": "string",
+              "required": true,
+              "description": "Git repository URL (GitLab or GitHub) to clone and analyse"
             },
-            "includeCriticReview": {
-              "type": "boolean",
-              "default": true,
-              "description": "Whether to include the verification critic review"
+            "branch": {
+              "type": "string",
+              "required": true,
+              "description": "Branch to checkout for analysis"
             },
-            "includeTechnicalAppendix": {
-              "type": "boolean",
-              "default": true,
-              "description": "Whether to include the detailed technical appendix"
+            "token": {
+              "type": "string",
+              "required": true,
+              "description": "Personal access token for authenticating with the Git provider"
             }
           }
         },
-        "waitForCompletion": {
+        "mode": {
+          "type": "string",
+          "required": true,
+          "default": "full-analysis",
+          "description": "Analysis mode to execute (e.g. full-analysis, reverse)"
+        },
+        "wait_for_completion": {
           "type": "boolean",
           "required": true,
           "default": true,
           "description": "Whether to wait for the full pipeline to complete before returning"
         },
-        "waitTimeoutMs": {
+        "wait_timeout_ms": {
           "type": "integer",
           "required": true,
-          "default": 900000,
+          "default": 1800000,
           "description": "Maximum time in milliseconds to wait for pipeline completion"
         },
         "pushOutputDocs": {
@@ -2946,123 +2931,101 @@
           "required": true,
           "default": true,
           "description": "Whether to push generated documentation back to the repository"
+        },
+        "output_docs_branch": {
+          "type": "string",
+          "required": true,
+          "description": "Branch where the generated documentation will be pushed . Must be a valid branch name."
         }
       },
       "output_schema": {
-        "runId": {
+        "run_id": {
           "type": "string",
           "display": true,
           "description": "Unique identifier for this analysis run"
         },
-        "status": {
-          "type": "string",
-          "display": true,
-          "description": "Pipeline execution status (completed, failed, running)"
-        },
         "mode": {
           "type": "string",
           "display": true,
-          "description": "Analysis mode (e.g. reverse)"
+          "description": "Analysis mode executed (e.g. full-analysis, reverse)"
         },
-        "intent": {
+        "status": {
           "type": "string",
           "display": true,
-          "description": "Resolved documentation intent (e.g. functional-doc, full-analysis)"
+          "description": "Pipeline execution status (completed, degraded, failed, running)"
         },
-        "repoUrl": {
-          "type": "string",
-          "display": true,
-          "description": "Repository URL that was analysed"
-        },
-        "source": {
-          "type": "object",
-          "display": true,
-          "description": "Repository source details including provider type, branch, and authentication"
-        },
-        "startedAt": {
+        "started_at": {
           "type": "string",
           "display": true,
           "description": "ISO-8601 timestamp when the pipeline started"
         },
-        "completedAt": {
+        "completed_at": {
           "type": "string",
           "display": true,
           "description": "ISO-8601 timestamp when the pipeline completed"
-        },
-        "executionPlan": {
-          "type": "array",
-          "display": true,
-          "description": "Ordered list of agent step names executed in the pipeline"
-        },
-        "steps": {
-          "type": "array",
-          "display": true,
-          "description": "Detailed status of each pipeline step with timing (step, status, startedAt, completedAt)"
-        },
-        "outputDir": {
-          "type": "string",
-          "display": true,
-          "description": "Local output directory path where run artifacts and markdown files are stored"
-        },
-        "markdownFiles": {
-          "type": "array",
-          "display": true,
-          "description": "List of generated markdown documentation files with fileName, step, and downloadUrl"
-        },
-        "result": {
-          "type": "object",
-          "display": true,
-          "description": "Full pipeline output containing per-stage results",
-          "properties": {
-            "ingestion": {
-              "type": "object",
-              "description": "Repository ingestion results including tech stack profile, module map, entry points, bounded contexts, architecture style, repo signals, and domain insights"
-            },
-            "staticAnalysis": {
-              "type": "object",
-              "description": "Static code analysis results including dependency graph, entity candidates, key modules, architectural patterns, LLM module annotations, LLM entity relationships, LLM code quality insights, and confidence notes"
-            },
-            "runtimeInference": {
-              "type": "object",
-              "description": "Runtime behaviour inference results including sequence flows, state transitions, exception handling, remediation notes, and confidence notes"
-            },
-            "businessSemantics": {
-              "type": "object",
-              "description": "Business semantics extraction including system purpose, capabilities by domain, actor mapping, LLM refined capabilities, LLM actor mapping, and LLM business rule interpretations"
-            },
-            "documentation": {
-              "type": "object",
-              "description": "Generated documentation including summary, sections array, and full documentationMarkdown"
-            },
-            "diagrams": {
-              "type": "object",
-              "description": "Generated diagrams including diagrams array (system-context, domain-model with mermaid), skippedDiagrams, and llmEnrichedDomainModel"
-            },
-            "critic": {
-              "type": "object",
-              "description": "Verification critic results including confidenceScore, issues, unsupportedClaims, contradictions, missingCoverage, and LLM quality assessments"
-            }
-          }
-        },
-        "artifacts": {
-          "type": "object",
-          "display": true,
-          "description": "Raw per-stage artifacts mirroring result structure with ingestion, staticAnalysis, runtimeInference, businessSemantics, documentation, diagrams, and critic objects"
-        },
-        "critic": {
-          "type": "object",
-          "display": true,
-          "description": "Top-level verification critic assessment with confidenceScore, issues, unsupportedClaims, contradictions, missingCoverage, and LLM semantic/consistency/remediation/quality assessments"
         },
         "errors": {
           "type": "array",
           "display": true,
           "description": "List of errors encountered during pipeline execution, empty on success"
         },
-        "meta": {
-          "type": "object",
+        "degraded_reasons": {
+          "type": "array",
+          "display": true,
+          "description": "List of stage names that completed in a degraded state (e.g. doc_synthesis, verification_critic)"
+        },
+        "output_results": {
+          "type": "array",
+          "display": true,
+          "description": "Output delivery results for each configured target (s3, git_pr)",
+          "items": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "description": "Output target type (s3 or git_pr)"
+              },
+              "ok": {
+                "type": "boolean",
+                "description": "Whether delivery to this target succeeded"
+              },
+              "location": {
+                "type": "string",
+                "description": "S3/MinIO URI (s3) or repository URL with branch (git_pr)"
+              },
+              "file_count": {
+                "type": "integer",
+                "description": "Number of files written to this target"
+              },
+              "detail": {
+                "type": "string",
+                "description": "Additional delivery detail or error message, null when none"
+              },
+              "branch": {
+                "type": "string",
+                "description": "Git branch pushed for git_pr targets, null for s3"
+              },
+              "commit_sha": {
+                "type": "string",
+                "description": "Commit SHA for git_pr targets, null for s3"
+              },
+              "pr_url": {
+                "type": "string",
+                "description": "Pull request URL when a PR was created, null otherwise"
+              }
+            }
+          }
+        },
+        "result_url": {
+          "type": "string",
+          "display": true,
+          "verbose": true,
+          "description": "Pre-signed URL to download the full run result JSON from object storage"
+        },
+        "expires_in": {
+          "type": "integer",
           "display": false,
-          "description": "Service metadata including service name and version"
+          "description": "Seconds until the result_url pre-signed URL expires"
         }
       }
     },
@@ -3108,7 +3071,7 @@
     "registered_at": "2026-04-24T00:00:00.000000+00:00",
     "last_executed_at": null,
     "is_active": true,
-    "enabled": false,
+    "enabled": true,
     "tenant_id": "ihtenant1"
   },
   {

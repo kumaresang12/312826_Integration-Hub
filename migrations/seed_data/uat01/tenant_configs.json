@@ -37,7 +37,6 @@
     "tools_requiring_approval": [],
     "allowed_models": [
       "bedrock-claude-sonnet-4-5",
-      "qwen.qwen3-next-80b-a3b",
       "bedrock-claude-opus-4-7",
       "vertex-gemini-3.1-flash-lite",
       "gpt-5-mini",

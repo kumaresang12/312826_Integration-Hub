@@ -1566,7 +1566,8 @@
       gap: 0.75rem;
       padding: 0.75rem;
       max-height: 500px;
-      overflow: hidden;
+      overflow-y: auto;
+      overflow-x: hidden;
       transition:
         max-height 0.3s ease,
         padding 0.3s ease;
@@ -1575,6 +1576,7 @@
     .config-panel.collapsed .config-content {
       max-height: 0;
       padding: 0 0.75rem;
+      overflow: hidden;
     }
 
     .config-panel label:has(input[type='checkbox']) {
@@ -1685,6 +1687,36 @@
     [data-theme='light'] .chat-mode-indicator.itsm {
       background: rgba(245, 158, 11, 0.1);
       color: #d97706;
+    }
+
+    .chat-mode-indicator.reverse_eng {
+      background: rgba(16, 185, 129, 0.15);
+      color: #34d399;
+      border: 1px solid rgba(16, 185, 129, 0.3);
+    }
+
+    [data-theme='light'] .chat-mode-indicator.reverse_eng {
+      background: rgba(16, 185, 129, 0.1);
+      color: #059669;
+    }
+
+    .repo-context-section {
+      background: var(--bg-tertiary);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 0.75rem;
+      margin-top: 0.25rem;
+      grid-column: 1 / -1;
+      display: none;
+    }
+
+    .repo-context-section.visible {
+      display: block;
+    }
+
+    .repo-context-section label {
+      margin-bottom: 0.5rem;
+      font-size: 0.8rem;
     }
 
     .debug-panel {
@@ -2946,6 +2978,9 @@
               <button type="button" class="mode-btn" data-mode="itsm" onclick="setChatMode('itsm')">
                 🔧 ITSM
               </button>
+              <button type="button" class="mode-btn" data-mode="reverse_eng" onclick="setChatMode('reverse_eng')">
+                🔄 Reverse Eng
+              </button>
             </div>
           </label>
 
@@ -3039,6 +3074,29 @@
               📝 Sent as: { summary, recent_messages, current_prompt } (max 2000 chars used internally)
             </small>
           </label>
+          <div id="repo-context-section" class="repo-context-section">
+            <div
+              style="font-size: 0.8rem; font-weight: 600; color: var(--text-muted); margin-bottom: 0.5rem; text-transform: uppercase; letter-spacing: 0.05em;">
+              🔄 Repo Context (Reverse Engineering)
+            </div>
+            <label>
+              Repository URL
+              <input type="text" id="repo-context-url" placeholder="e.g., https://github.com/org/repo" />
+            </label>
+            <label>
+              Branch
+              <input type="text" id="repo-context-branch" placeholder="e.g., main" />
+            </label>
+            <label>
+              PAT Token <span style="font-size: 0.7rem; color: var(--text-muted); font-weight: normal;">(optional —
+                leave blank for public repos)</span>
+              <input type="password" id="repo-context-token" placeholder="ghp_... / github_pat_... / glpat-..." />
+            </label>
+            <small style="color: var(--text-muted); font-size: 0.75rem; display: block; margin-top: 0.25rem;">
+              📦 Injected as <code style="font-size: 0.7rem;"><!-- PROJECT_CONTEXT --></code> block in the first user
+              message
+            </small>
+          </div>
         </div>
       </div>
 
@@ -3166,8 +3224,8 @@
       });
 
       // Mode label helpers
-      const modeLabels = { agent: 'Agent Mode', ask: 'Ask Mode', ask_agent: 'Ask & Agent Mode', itsm: 'ITSM Mode' };
-      const modeBadgeLabels = { agent: 'Agent', ask: 'Ask', ask_agent: 'Ask & Agent', itsm: 'ITSM' };
+      const modeLabels = { agent: 'Agent Mode', ask: 'Ask Mode', ask_agent: 'Ask & Agent Mode', itsm: 'ITSM Mode', reverse_eng: 'Reverse Eng Mode' };
+      const modeBadgeLabels = { agent: 'Agent', ask: 'Ask', ask_agent: 'Ask & Agent', itsm: 'ITSM', reverse_eng: 'Reverse Eng' };
 
       // Update badge in welcome area
       const badge = document.getElementById('chat-mode-badge');
@@ -3180,6 +3238,24 @@
         modeText.textContent = modeLabels[mode] || mode;
       }
       log(`Chat mode switched to: ${mode}`, 'event');
+
+      // Show/hide the Repo Context section for reverse_eng mode
+      const repoContextSection = document.getElementById('repo-context-section');
+      if (repoContextSection) {
+        const showRepo = mode === 'reverse_eng';
+        repoContextSection.classList.toggle('visible', showRepo);
+        if (showRepo) {
+          // Auto-expand the (possibly collapsed) config panel so the repo
+          // context fields are actually visible, then scroll them into view.
+          const configPanel = document.getElementById('config-panel');
+          if (configPanel) {
+            configPanel.classList.remove('collapsed');
+          }
+          requestAnimationFrame(() => {
+            repoContextSection.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+          });
+        }
+      }
 
       // Fire a greeting to IH when switching to ask mode so the LLM returns
       // the ask mode welcome message. Only fires once per mode switch.
@@ -7496,6 +7572,53 @@ ${toolOutput}
       return outbound;
     }
 
+    function buildRepoContextPayload() {
+      const repoUrl = document.getElementById('repo-context-url').value.trim();
+      const branch = document.getElementById('repo-context-branch').value.trim();
+      const token = document.getElementById('repo-context-token').value.trim();
+
+      if (!repoUrl && !branch) return null;
+
+      // Field names match the reverseeng-013 input_schema source object properties
+      const payload = {
+        github_url: repoUrl,
+        github_branch: branch || 'main',
+      };
+
+      if (token) {
+        payload.github_token = token;
+      }
+
+      return payload;
+    }
+
+    function applyProjectContextToMessages(messages, projectContextPayload) {
+      if (!projectContextPayload || !Array.isArray(messages) || messages.length === 0) {
+        return messages;
+      }
+
+      const PROJECT_CONTEXT_BLOCK_RE =
+        /<!--\s*PROJECT_CONTEXT\s*-->[\s\S]*?<!--\s*PROJECT_CONTEXT_END\s*-->/g;
+
+      const outbound = messages.map((msg) => ({ ...msg }));
+
+      // Inject into the FIRST user message (project context is provided at session start)
+      for (let i = 0; i < outbound.length; i++) {
+        const msg = outbound[i];
+        if (msg.role !== 'user' || typeof msg.content !== 'string') {
+          continue;
+        }
+
+        const cleanContent = msg.content.replace(PROJECT_CONTEXT_BLOCK_RE, '').trim();
+        const projectContextBlock =
+          `<!-- PROJECT_CONTEXT -->\n${JSON.stringify(projectContextPayload)}\n<!-- PROJECT_CONTEXT_END -->`;
+        msg.content = `${cleanContent}\n\n${projectContextBlock}`.trim();
+        return outbound;
+      }
+
+      return outbound;
+    }
+
     async function sendMessage(silentMessage = null) {
       const message = silentMessage !== null ? silentMessage : messageInput.value.trim();
       if (!message) return;
@@ -7549,20 +7672,30 @@ ${toolOutput}
       log(`Tenant ID: ${tenantId}`, 'data');
       log(`Chat ID: ${chatId}`, 'data');
       log(`Journey Builder Mode: ${journeyBuilderMode}`, 'data');
-      log(`Chat Mode: ${chatMode} (ask_mode=${chatMode === 'ask'}, itsm_mode=${chatMode === 'itsm'}, ask_agent=${chatMode === 'ask_agent'})`, 'data');
+      log(`Chat Mode: ${chatMode} (ask_mode=${chatMode === 'ask'}, itsm_mode=${chatMode === 'itsm'}, reverse_eng=${chatMode === 'reverse_eng'}, ask_agent=${chatMode === 'ask_agent'})`, 'data');
       if (selectedModel) log(`Model: ${selectedModel}`, 'data');
       log(`Sending ${conversationHistory.length} messages (full history)`, 'event');
 
       try {
         const presignedUrl = document.getElementById('presigned-url').value.trim();
-        const chatContextPayload = buildChatContextPayload(
+        let chatContextPayload = buildChatContextPayload(
           pendingDocuments,
           presignedUrl
         );
-        const outboundMessages = applyChatContextToMessages(
+
+        let outboundMessages = applyChatContextToMessages(
           conversationHistory,
           chatContextPayload
         );
+
+        // ✅ For reverse_eng mode: inject repo context as PROJECT_CONTEXT block
+        if (chatMode === 'reverse_eng') {
+          const repoContextPayload = buildRepoContextPayload();
+          if (repoContextPayload) {
+            outboundMessages = applyProjectContextToMessages(outboundMessages, repoContextPayload);
+            log(`🔄 Including PROJECT_CONTEXT (reverse_eng) — url: ${repoContextPayload.url}, branch: ${repoContextPayload.branch}`, 'event');
+          }
+        }
 
         // ✅ Build request body with optional documents
         const requestBody = {

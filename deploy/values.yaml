@@ -1,0 +1,57 @@
+apiVersion: riai.accenture.com/v1
+kind: PlaceholderValues
+metadata:
+  name: integration-hub
+
+values:
+  # ── Environment (from env config files in 312826_ci-cd) ───────────
+  ENVIRONMENT: "env://ENVIRONMENT"
+
+  # ── From SSM Parameter Store ──────────────────────────────────────
+  ENVIRONMENT_URL:          "ssm:///${ENVIRONMENT}/riai/environment/base_url"
+  DOMAIN_NAME:              "ssm:///${ENVIRONMENT}/riai/environment/domain_name"
+  SUBDOMAIN_NAME:           "ssm:///${ENVIRONMENT}/riai/environment/subdomain_name"
+  APP_ENV:                  "ssm:///${ENVIRONMENT}/riai/environment/name"
+
+  KEYCLOAK_URL:             "ssm:///${ENVIRONMENT}/riai/integration_hub/keycloak/url"
+  KEYCLOAK_REALM:           "ssm:///${ENVIRONMENT}/riai/integration_hub/keycloak/realm"
+  REDIRECT_URI:             "ssm:///${ENVIRONMENT}/riai/integration_hub/external_url"
+  POST_LOGOUT_REDIRECT_URI: "ssm:///${ENVIRONMENT}/riai/integration_hub/external_url"
+
+  POSTGRES_HOST:     "ssm:///${ENVIRONMENT}/riai/aurora/cluster_endpoint"
+  POSTGRES_DB:       "ssm:///${ENVIRONMENT}/riai/aurora/database_name"
+  POSTGRES_USER:     "ssm:///${ENVIRONMENT}/riai/aurora/master_username"
+  POSTGRES_PASSWORD: "ssm:///${ENVIRONMENT}/riai/aurora/master_password"
+  POSTGRES_PORT:     "ssm:///${ENVIRONMENT}/riai/aurora/port"
+
+  IH_TENANT_ID: "ssm:///${ENVIRONMENT}/riai/integration_hub/tenant_id"
+  EM_TENANT_ID: "ssm:///${ENVIRONMENT}/riai/enterprise_memory/tenant_id"
+
+  TOOLS_REGION:      "ssm:///${ENVIRONMENT}/riai/tools/region"
+  TOOLS_SERVICE_URL: "ssm:///${ENVIRONMENT}/riai/tools/service_url"
+
+  TEMPORAL_ADDRESS:   "ssm:///${ENVIRONMENT}/riai/temporal/host"
+  TEMPORAL_NAMESPACE: "ssm:///${ENVIRONMENT}/riai/temporal/namespace"
+
+  KEYCLOAK_CLIENT_ID:       "ssm:///${ENVIRONMENT}/riai/canvas/keycloak/backend_client_id"
+  KEYCLOAK_TOKEN_AUDIENCE:  "ssm:///${ENVIRONMENT}/riai/integration_hub/keycloak/backend_client_id"
+  TOKEN_EXCHANGE_AUDIENCES: "ssm:///${ENVIRONMENT}/riai/enterprise_memory/keycloak/backend_client_id"
+  KEYCLOAK_CLIENT_SECRET:   "ssm:///${ENVIRONMENT}/riai/canvas/keycloak/backend_client_secret"
+
+  LITELLM_PROXY_URL: "ssm:///${ENVIRONMENT}/riai/litellm/url"
+  LITELLM_API_KEY:   "ssm:///${ENVIRONMENT}/riai/litellm/master_key"
+  REDIS_URL:         "ssm:///${ENVIRONMENT}/riai/redis/url"
+
+# Optional: suggested values for local development
+localDefaults:
+  ENVIRONMENT: "local"
+  ENVIRONMENT_URL: "http://localhost"
+  KEYCLOAK_URL: "http://localhost:8080"
+  KEYCLOAK_REALM: "riai"
+  POSTGRES_HOST: "localhost"
+  POSTGRES_PORT: "5432"
+  POSTGRES_DB: "integration_hub"
+  POSTGRES_USER: "postgres"
+  POSTGRES_PASSWORD: "postgres"
+  TEMPORAL_ADDRESS: "localhost:7233"
+  TEMPORAL_NAMESPACE: "default"

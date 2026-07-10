@@ -58,7 +58,7 @@ _DEFAULT_IDLE_TTL_HOURS = int(os.getenv("JOURNEY_STORE_IDLE_TTL_HOURS", "168"))
 
 
 def _external_journey_id() -> str:
-    """Return public journey id (j-...) from internal workflow id."""
+    """Return public journey id (WF_...) from internal workflow id."""
     wf_id = workflow.info().workflow_id
     if wf_id.startswith("journey-"):
         parts = wf_id.split("-", 2)
@@ -324,12 +324,13 @@ class JourneyStoreWorkflow:
         Only valid from execution states (running, success, failed).
         """
         if self._status in ("running", "success", "failed"):
+            previous_status = self._status
             self._status = _STATUS_APPROVED
             self._execution_workflow_id = None
             self._current_step = None
             self._updated_at = workflow.now().isoformat()
             workflow.logger.info(
-                f"Reverted to APPROVED (was {self._status}) — "
+                f"Reverted to APPROVED (was {previous_status}) — "
                 f"steps_completed={self._steps_completed}, "
                 f"steps_failed={self._steps_failed}"
             )

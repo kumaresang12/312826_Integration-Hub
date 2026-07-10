@@ -1,0 +1,52 @@
+meta {
+  name: Update Agent Status
+  type: http
+  seq: 11
+}
+
+patch {
+  url: http://localhost:8001/v1/agents/{{agent_id}}
+  body: json
+  auth: none
+}
+
+headers {
+  tenant-id: ihtenant1
+  content-type: application/json
+  accept: application/json
+  Authorization: Bearer {{token}}
+}
+
+vars:pre-request {
+  agent_id: o2c-analyze-customer-sentiment
+}
+
+body:json {
+  {
+    "is_active": true,
+    "enabled": true
+  }
+}
+
+settings {
+  encodeUrl: true
+  timeout: 0
+}
+
+tests {
+  test("Status code is 200", function() {
+    expect(res.status).to.equal(200);
+  });
+
+  test("Response has agent_id", function() {
+    expect(res.body.agent_id).to.be.a('string');
+  });
+
+  test("Response has is_active", function() {
+    expect(res.body.is_active).to.be.a('boolean');
+  });
+
+  test("Response has enabled", function() {
+    expect(res.body.enabled).to.be.a('boolean');
+  });
+}

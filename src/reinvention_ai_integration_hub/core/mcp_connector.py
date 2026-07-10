@@ -287,7 +287,7 @@ class MCPConnector:
             # Step 1 — discover all registered MCP servers
             servers_url = f"{self.proxy_url}/v1/mcp/server"
             logger.info(f"Fetching MCP servers from {servers_url}")
-            servers_resp = _http_session.get(servers_url, headers=headers, timeout=15)
+            servers_resp = _http_session.get(servers_url, headers=headers, timeout=30)
             servers_resp.raise_for_status()
             servers_data = servers_resp.json()
 
@@ -315,7 +315,7 @@ class MCPConnector:
                         tools_url,
                         params={"server_id": sid},
                         headers=headers,
-                        timeout=15,
+                        timeout=30,
                     )
                     tools_resp.raise_for_status()
                     tools_data = tools_resp.json()

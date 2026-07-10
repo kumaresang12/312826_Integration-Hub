@@ -115,6 +115,9 @@ def _resolve_agent_from_metadata(step: NormalizedStep) -> ResolvedAgent:
         url=meta.get("url"),
         agent_card=meta.get("agentCard") or meta.get("agent_card"),
         runtime=meta.get("runtime"),
+        marketplace_info=meta.get("marketplaceInfo")
+        or meta.get("marketplace_info")
+        or {},
         api_base=meta.get("apiBase"),
         api_endpoint=meta.get("apiEndpoint"),
         config=meta.get("configJson") or {},
@@ -139,6 +142,12 @@ def _resolve_agent_from_metadata(step: NormalizedStep) -> ResolvedAgent:
                 resolved.agent_name = resolved.agent_name or full_agent.agent_name
                 resolved.description = resolved.description or full_agent.description
                 resolved.skills = resolved.skills or (full_agent.skills or [])
+                resolved.marketplace_info = (
+                    resolved.marketplace_info or full_agent.marketplace_info or {}
+                )
+                resolved.agent_metadata = (
+                    resolved.agent_metadata or full_agent.agent_metadata or {}
+                )
                 logger.info(
                     f"[AGENT_HYDRATION] Loaded full agent {agent_id} from registry: "
                     f"runtime={'http_config' in str(resolved.runtime).lower()}"
@@ -165,6 +174,43 @@ def _get_tenant_config(tenant_id: str):
             raise ValueError(f"Tenant config not found for tenant: {tenant_id}")
         _tenant_config_cache[tenant_id] = config
     return _tenant_config_cache[tenant_id]
+
+
+@activity.defn
+async def finalize_journey_execution(payload: dict[str, Any]) -> dict[str, Any]:
+    """Sync execution results to JourneyStoreWorkflow and revert/complete."""
+    from execution_service.core.finalize_execution import finalize_execution_run
+    from execution_service.core.temporal_client import (
+        EXECUTION_NAMESPACE,
+        ExecutionServiceTemporalClient,
+    )
+
+    tenant_id = payload["tenant_id"]
+    journey_id = payload["journey_id"]
+    exec_status = payload["exec_status"]
+    step_results = payload.get("step_results") or {}
+    current_step = payload.get("current_step")
+    plan_total_steps = payload.get("plan_total_steps", 0)
+
+    client = ExecutionServiceTemporalClient()
+    temporal_host = os.getenv("EXECUTOR_TEMPORAL_ADDRESS", "localhost:7233")
+    host, _, port_str = temporal_host.partition(":")
+    port = int(port_str) if port_str else 7233
+    namespace = os.getenv("EXECUTION_TEMPORAL_NAMESPACE", EXECUTION_NAMESPACE)
+    await client.connect(host=host, port=port, namespace=namespace)
+
+    try:
+        return await finalize_execution_run(
+            client,
+            tenant_id=tenant_id,
+            journey_id=journey_id,
+            exec_status=exec_status,
+            step_results=step_results,
+            current_step=current_step,
+            plan_total_steps=plan_total_steps,
+        )
+    finally:
+        await client.disconnect()
 
 
 @activity.defn

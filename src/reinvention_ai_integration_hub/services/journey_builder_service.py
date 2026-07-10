@@ -155,7 +155,7 @@ def _state_dict_to_workflow(d: dict, journey_id: str | None = None) -> "Workflow
         state = WorkflowState.APPROVED
 
     wf_id = journey_id or d.get("journey_id", "")
-    # Strip Temporal workflow-ID prefix if present (e.g. "journey-tenant-j-abc" → "j-abc")
+    # Strip Temporal workflow-ID prefix if present (e.g. "journey-tenant-WF_123456_12" → "WF_123456_12")
     if wf_id and wf_id.startswith("journey-"):
         parts = wf_id.split("-", 2)
         wf_id = parts[2] if len(parts) == 3 else wf_id
@@ -327,7 +327,7 @@ def _format_workflow_context(ctx: dict, max_chars: int = 8000) -> str:
 # enterprise knowledge question (→ use enterprise memory as usual).
 
 _JOURNEY_ID_RE = re.compile(
-    r"\bj-[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}\b"
+    r"\bWF_\d{6}_\d{2}\b"
 )
 
 _WORKFLOW_QUESTION_KEYWORDS = {
@@ -433,7 +433,7 @@ class JourneyBuilderService:
         self._steps_completed_per_workflow: dict[str, int] = {}
         self._total_payload_steps_per_workflow: dict[str, int] = {}
         # NOTE: workflow_id resolution is now fully payload-driven — we scan
-        # the conversation for <!-- workflow_id: j-xxx --> markers.  No in-memory
+        # the conversation for <!-- workflow_id: WF_xxx --> markers.  No in-memory
         # dict is needed; if no marker is found → new journey.
 
         # journey_source ("Method1" or "LLM") is persisted in Temporal workflow
@@ -641,6 +641,10 @@ class JourneyBuilderService:
         "question" key).  This is used to detect when a user in ask-mode is
         actually answering a context-form question from a prior agent turn.
         """
+        return self._extract_last_context_form(messages) is not None
+
+    def _extract_last_context_form(self, messages: list) -> str | None:
+        """Return the raw ```json ... ``` block of the last context form, or None."""
         import re as _re
 
         for msg in reversed(messages):
@@ -659,10 +663,10 @@ class JourneyBuilderService:
             if not _re.search(r"```\s*json", content, _re.IGNORECASE):
                 continue
             # Found a journey-builder response — check for context form
-            for raw in _re.findall(
+            for match in _re.finditer(
                 r"```\s*json\s*\n?([\s\S]*?)```", content, _re.IGNORECASE
             ):
-                raw = raw.strip()
+                raw = match.group(1).strip()
                 try:
                     parsed = json.loads(raw)
                 except Exception:
@@ -672,9 +676,9 @@ class JourneyBuilderService:
                     and "question" in parsed
                     and "metadata" not in parsed
                 ):
-                    return True
-            return False
-        return False
+                    return match.group(0)
+            return None
+        return None
 
     def _inject_passthrough_prompt(self, request: ChatCompletionRequest) -> None:
         """Inject MCP passthrough system prompt into the request messages"""
@@ -1522,10 +1526,13 @@ class JourneyBuilderService:
                     "cloud, data, AI, integration, workflow orchestration, and "
                     "software engineering. "
                     "If the user asks a learning or training question, answer "
-                    "with practical steps and include a short 'Relevant resources' "
+                    "with practical steps  and include a short 'Official documentation' "
                     "section that includes official documentation links when "
-                    "available and ALWAYS includes 3 relevant YouTube video "
-                    "learning links for that topic. "
+                    "available and Do NOT include any YouTube URLs, "
+                    "video links — the system "
+                    "will append verified video links after your response when "
+                    "appropriate. Official documentation links (non-video) are "
+                    "allowed if you are certain they are correct. "
                     "If the user asks a personal, off-topic, or non-business question "
                     "(e.g. cooking, weather, entertainment, personal advice, geography "
                     "trivia, or general knowledge unrelated to professional work), respond: "
@@ -1534,7 +1541,58 @@ class JourneyBuilderService:
                     'Could you rephrase your question around one of these areas?"\n\n'
                     "Be clear, concise, and professionally toned. "
                     "Do not mention that enterprise memory was unavailable. "
-                    "Do not use emojis or decorative characters."    
+                    "Do not use emojis or decorative characters.\n\n"
+                    "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n"
+                    "MANDATORY RESOURCE_INTENT MARKER — APPEND TO EVERY REPLY\n"
+                    "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n"
+                    "At the VERY END of every response, on its own line, you "
+                    "MUST append a hidden HTML-comment marker containing a "
+                    "single JSON object that classifies the user's query. "
+                    "This marker is invisible to the user (HTML comments do "
+                    "not render in markdown) and is used by the backend to "
+                    "decide whether to attach YouTube learning videos.\n\n"
+                    "EXACT FORMAT (one line, no extra whitespace inside the comment):\n"
+                    "<!-- RESOURCE_INTENT {\"intent\":\"learning\",\"search_query\":\"...\"} -->\n\n"
+                    "Rules:\n"
+                    "1. `intent` MUST be exactly one of:\n"
+                    "   - \"learning\" — the user is asking about learning, understanding, or getting help with ANY technology, skill, "
+                    "framework, language, tool, concept, software, methodology, or knowledge domain. This includes BOTH explicit AND implicit learning requests:\n"
+                    "     EXPLICIT LEARNING: \"how do I learn X\", \"tutorial on X\", \"teach me X\", \"explain X\", \"what is X\"\n"
+                    "     IMPLICIT LEARNING: \"help me with X\", \"tell me about X\", \"how does X work\", \"X guide\", \"X best practices\", \"X course\", \"X overview\", \"X basics\", \"X fundamentals\"\n"
+                    "     INCLUDES: Any technology, framework, language (React, Kubernetes, Docker, Python, AWS, Azure, etc.), software engineering concepts, methodologies, tools, and professional skills.\n"
+                    "     EXAMPLES: \"help me with react\", \"tell me about docker\", \"how does oauth work\", \"kubernetes best practices\", \"explain microservices\", \"what is machine learning\", \"node.js guide\"\n"
+                    "   - \"other\" — anything else. This includes questions about specific Accenture solutions/assets/services, enterprise products, client-specific work, industry/business strategy, personal off-topic questions, off-topic refusals, greetings, and short acknowledgements.\n"
+                    "     IMPORTANT: If the query contains ANY technology/skill name (React, Python, Kubernetes, etc.) combined with help/learn/understand intent, it is ALWAYS \"learning\" regardless of other context.\n"
+                    "2. `search_query` is REQUIRED when `intent`=\"learning\" — "
+                    "produce a concise YouTube-friendly search query "
+                    "(3-8 words) that would surface popular, high-quality, or official tutorial "
+                    "videos for the user's question. Add words like "
+                    "\"official\", \"full course\", \"beginner\", \"from scratch\", "
+                    "\"complete guide\", \"best practices\", \"tutorial\", \"walkthrough\", \"explained\", or \"guide\" where "
+                    "helpful. Strip proprietary or client-specific proper "
+                    "nouns that would not appear in public tutorials. "
+                    "Prefer broadly used technology terms over internal project names.\n"
+                    "3. When `intent`=\"other\", set `search_query` to an "
+                    "empty string: \"search_query\":\"\".\n"
+                    "4. The marker MUST be valid JSON inside the HTML "
+                    "comment. Use straight double quotes. No trailing "
+                    "commas. No line breaks inside the JSON.\n"
+                    "5. Place the marker on the final line of your reply, "
+                    "after all normal content. Nothing may follow it.\n"
+                    "6. Emit the marker on EVERY reply — even greetings, "
+                    "refusals, and short acknowledgements (use intent="
+                    "\"other\" for those).\n\n"
+                    "Examples:\n"
+                    "  User: \"How do I learn Kubernetes ingress?\"\n"
+                    "  → <!-- RESOURCE_INTENT {\"intent\":\"learning\",\"search_query\":\"kubernetes ingress tutorial\"} -->\n"
+                    "  User: \"help me with react\"\n"
+                    "  → <!-- RESOURCE_INTENT {\"intent\":\"learning\",\"search_query\":\"react tutorial for beginners\"} -->\n"
+                    "  User: \"tell me about docker\"\n"
+                    "  → <!-- RESOURCE_INTENT {\"intent\":\"learning\",\"search_query\":\"docker complete guide\"} -->\n"
+                    "  User: \"What is Accenture ALIP?\"\n"
+                    "  → <!-- RESOURCE_INTENT {\"intent\":\"other\",\"search_query\":\"\"} -->\n"
+                    "  User: \"Hi\"\n"
+                    "  → <!-- RESOURCE_INTENT {\"intent\":\"other\",\"search_query\":\"\"} -->"
                 )
  
 
@@ -1987,6 +2045,82 @@ class JourneyBuilderService:
                         and _SCOPE_REFUSAL_MARKER_TAG in (_fmt.get("content") or "")
                     )
                 ]
+
+                # ── Tavily resource enrichment for LLM fallback ──────────────
+                # When the LLM fallback prompt was used (no EM match), parse
+                # the ``RESOURCE_INTENT`` marker the LLM appended and enrich
+                # the response with verified YouTube watch URLs ONLY when
+                # ``intent == "learning"``. Non-learning replies (Accenture,
+                # enterprise, refusals, greetings) skip the Tavily call.
+                # The marker itself is always stripped from the user-facing
+                # output before streaming.
+                if _ask_skill_name in ("llm_general", "ask_mode") and not _ask_result.has_context:
+                    try:
+                        from services.resource_enrichment_service import (
+                            enrich_with_tavily_resources,
+                            parse_resource_intent,
+                            strip_resource_intent,
+                        )
+
+                        _resource_intent = parse_resource_intent(_full)
+                        _intent_label = _resource_intent.get("intent", "other")
+                        _llm_search_query = _resource_intent.get("search_query", "")
+                        logger.info(
+                            "[ASK_MODE] RESOURCE_INTENT marker parsed — "
+                            "intent=%s, search_query=%r",
+                            _intent_label,
+                            _llm_search_query,
+                        )
+
+                        _enrich_user_query = ""
+                        for _eq_msg in reversed(request.messages):
+                            if _eq_msg.role == "user" and _eq_msg.content:
+                                _enrich_user_query = (
+                                    _eq_msg.content
+                                    if isinstance(_eq_msg.content, str)
+                                    else str(_eq_msg.content)
+                                ).strip()
+                                break
+
+                        # Strip the marker from the visible content BEFORE
+                        # enrichment so it never leaks to the client even if
+                        # the Tavily call fails or returns no videos.
+                        _full = strip_resource_intent(_full)
+                        _buffered_formatted = [
+                            {"type": "content", "content": _full}
+                        ]
+
+                        if (
+                            _intent_label == "learning"
+                            and _enrich_user_query
+                        ):
+                            _enriched_full = await enrich_with_tavily_resources(
+                                user_query=_enrich_user_query,
+                                llm_content=_full,
+                                tenant_config=tenant_config,
+                                search_query=_llm_search_query,
+                            )
+                            if _enriched_full != _full:
+                                # Rebuild buffered events with enriched content
+                                _full = _enriched_full
+                                _buffered_formatted = [
+                                    {"type": "content", "content": _full}
+                                ]
+                                logger.info(
+                                    "[ASK_MODE] Response enriched with Tavily resources — %d chars",
+                                    len(_full),
+                                )
+                        else:
+                            logger.info(
+                                "[ASK_MODE] Skipping YouTube enrichment — "
+                                "intent=%s (only 'learning' triggers enrichment)",
+                                _intent_label,
+                            )
+                    except Exception as _enrich_err:
+                        logger.warning(
+                            "[ASK_MODE] Resource enrichment failed (non-fatal): %s",
+                            _enrich_err,
+                        )
 
                 # Rebuild ask_mode_context event after potential fallback
                 # so selected_skill reflects actual skill used.
@@ -4014,6 +4148,25 @@ class JourneyBuilderService:
                         yield "data: [DONE]\n\n"
                         return
 
+                # ── Context-gathering modification flag ──────────────────────────
+                # When the workflow is still THINKING (context gathering active)
+                # and the user modifies the plan, we must update the plan (agent
+                # matching + PATCH) but stay in THINKING so context gathering
+                # continues.  This flag signals the post-stream logic to take the
+                # DRAFT path instead of FINAL/REVISED.
+                _context_gather_modify = (
+                    _unified_routing is not None
+                    and _unified_routing.is_modify
+                    and _approval_wf_state == WorkflowState.THINKING
+                    and self._conversation_has_context_form(request.messages)
+                )
+                if _context_gather_modify:
+                    logger.info(
+                        "[PLANNING] Workflow %s — modify during THINKING with "
+                        "active context form, will stay THINKING after plan update",
+                        _approval_wf_id,
+                    )
+
                 # ── Guard: PLAN_READY + unrecognised message ────────────────────────
                 # If the unified routing classified the intent as a planning action
                 # (approve, modify, review) and the approval gate already handled it,
@@ -4565,7 +4718,7 @@ class JourneyBuilderService:
                                 "Please let me know how you'd like to proceed."
                             )
                         yield f"data: {json.dumps({'type': 'content', 'content': clarify_msg})}\n\n"
-                        yield f"data: {json.dumps(EventBuilder.create_stream_end_event(tenant_id=tenant_id, transaction_id=transaction_id, session_id=getattr(request, 'session_id', None), product_caller=product_caller, is_task_complete=False, task_name='planning', task_response='awaiting_clarification', total_time_ms=int((_plan_time.time() - _plan_start) * 1000), total_chunks=1, total_characters=len(clarify_msg)))}\n\n"
+                        yield f"data: {json.dumps(EventBuilder.create_stream_end_event(tenant_id=tenant_id, transaction_id=transaction_id, session_id=getattr(request, 'session_id', None), product_caller=product_caller, is_task_complete=True, task_name='planning', task_response='awaiting_clarification', total_time_ms=int((_plan_time.time() - _plan_start) * 1000), total_chunks=1, total_characters=len(clarify_msg)))}\n\n"
                         yield "data: [DONE]\n\n"
                         return
 
@@ -4792,6 +4945,26 @@ class JourneyBuilderService:
                         _branch,
                         "<set>" if _project_ctx.github_token else "<unset>",
                     )
+                elif _project_ctx and _project_ctx.github_url:
+                    # Generic / non-ITSM project (empty type or e.g.
+                    # 'reverse_eng') that still pre-supplies repo coordinates.
+                    # Carry them to the executor so the agent receives
+                    # repo_url/branch/github_token without chat-visible echo.
+                    _branch = _project_ctx.github_branch or "main"
+                    _journey_metadata = {
+                        "repo_url": _project_ctx.github_url,
+                        "branch": _branch,
+                    }
+                    if _project_ctx.github_token:
+                        _journey_metadata["github_token"] = _project_ctx.github_token
+                    logger.info(
+                        "[PROJECT_CONTEXT] Captured journey-level metadata "
+                        "(no/non-ITSM type): repo_url=%s, branch=%s, "
+                        "github_token=%s",
+                        _project_ctx.github_url,
+                        _branch,
+                        "<set>" if _project_ctx.github_token else "<unset>",
+                    )
 
                 # ── RCA / generic journey-level metadata ──
                 # Fields consumed by agents via content_schema (nested inside
@@ -4982,12 +5155,15 @@ class JourneyBuilderService:
                 )
                 # ── Forward-engineering sub-classifier ────────────────────
                 # For nond journey builder on INDICATIVE phase, classify
-                # whether this is a forward-eng request.  Forward-eng flows
-                # don't benefit from Method One retrieval (no existing SA
-                # plans to match) so we skip the expensive EM lookup.
+                # whether this is a forward-eng or reverse-eng request.
+                # Neither flow benefits from Method One retrieval:
+                #   forward_eng — no existing SA plans for greenfield builds.
+                #   reverse_eng — the Reverse Engineering Agent handles the
+                #                 full pipeline internally; no SA plans apply.
                 # When ENABLE_PROMPT_BASED_ROUTING is off, active_skill stays
                 # None — fall back to SKILL_SET to determine eligibility.
                 _skip_retrieval_forward_eng = False
+                _skip_retrieval_reverse_eng = False
                 _active_skill = getattr(request, "active_skill", None)
                 _is_journey_builder_flow = (
                     _active_skill == "nond_journey_builder"
@@ -5009,6 +5185,7 @@ class JourneyBuilderService:
                         )
                     )
                     _skip_retrieval_forward_eng = _journey_subtype == "forward_eng"
+                    _skip_retrieval_reverse_eng = _journey_subtype == "reverse_eng"
 
                 if _skip_retrieval_itsm_skill:
                     logger.info(
@@ -5019,6 +5196,12 @@ class JourneyBuilderService:
                     logger.info(
                         "[CONTEXT_BUILDER_FLOW] SKIPPING retrieval — journey_subtype "
                         "is forward_eng for wf_id=%s. No Method1 SA plans for greenfield.",
+                        wf.id if wf else None,
+                    )
+                elif _skip_retrieval_reverse_eng:
+                    logger.info(
+                        "[CONTEXT_BUILDER_FLOW] SKIPPING retrieval — journey_subtype "
+                        "is reverse_eng for wf_id=%s. No Method1 SA plans for repo analysis.",
                         wf.id if wf else None,
                     )
                 elif _skip_retrieval_for_llm_source:
@@ -5212,6 +5395,35 @@ class JourneyBuilderService:
                         request.model,
                     )
 
+                # ── Context-gather modify: instruct LLM to continue questions ──
+                # When the user modifies the plan during context gathering, the
+                # LLM tends to just acknowledge the change without continuing to
+                # ask questions.  Inject a system message reminding it to re-ask
+                # the current context question after making the modification.
+                if _context_gather_modify:
+                    request.messages.append(
+                        ChatMessage(
+                            role="system",
+                            content=(
+                                "The user is modifying the plan during context gathering. "
+                                "You MUST apply the modification to the plan IMMEDIATELY "
+                                "in this response — do NOT defer or postpone the change. "
+                                "If the user's request is ambiguous or references something "
+                                "that does not exist (e.g. a phase number that is out of "
+                                "range), ask the user for clarification instead of assuming. "
+                                "If the request is clear, apply the change NOW and emit the "
+                                "updated EXECUTION_PAYLOAD ```json block with the modified "
+                                "plan reflecting the user's requested changes. "
+                                "After emitting the updated plan (or asking for clarification), "
+                                "you MUST also re-ask the same context-gathering question "
+                                "(the ```json block with \"question\" key) that the user "
+                                "has not yet answered. "
+                                "Do NOT just acknowledge the change for later — the plan "
+                                "must be updated in THIS response."
+                            ),
+                        )
+                    )
+
                 # Stream LLM response through StreamResponseBuilder.
                 # Re-planning (inline plan modification) disables MCP tools: the LLM
                 # only needs the existing plan in conversation context to revise JSON.
@@ -5257,10 +5469,20 @@ class JourneyBuilderService:
                 # validate the ```json step count BEFORE sending content to
                 # the UI.  Buffer all SSE events during streaming, validate
                 # after the stream ends, correct if mismatched, then yield.
-                _m1_buffer_mode = (
+                # Buffer ALL journey phases so we can strip any markdown plan
+                # hierarchy the model emits — GPT/Gemini ignore RULE #0A and
+                # emit markdown for both indicative and refined journeys.
+                _m1_has_condensed_plan = (
                     _context_result is not None
                     and _context_result.has_sa_plan
                     and _context_result.condensed_sa_plan
+                )
+                _m1_buffer_mode = _m1_has_condensed_plan or (
+                    _journey_phase
+                    in (
+                        JourneyPhase.REFINED_JOURNEY,
+                        JourneyPhase.INDICATIVE_JOURNEY,
+                    )
                 )
                 _m1_buffered_events: list[str] = []
 
@@ -5370,186 +5592,173 @@ class JourneyBuilderService:
                     else:
                         yield _flush_event
 
-                # ── Method One: validate step count before sending to UI ──
-                # If the LLM's ```json block has a different step count than
-                # the authoritative condensed plan, replace it in the
-                # buffered content so the UI only ever sees the correct plan.
+                # ── Method One: validate step count and strip markdown before UI send ──
+                # For Method One plans: validate ```json step count against the
+                # authoritative condensed plan and correct if mismatched.
+                # For ALL buffered responses (including REFINED_JOURNEY): strip any
+                # markdown plan hierarchy the model emitted before the JSON block.
                 if _m1_buffer_mode:
                     _full_content_pre = _response_builder.get_full_content()
-                    _llm_steps_pre = self._try_extract_plan_steps(_full_content_pre)
-                    _llm_count_pre = len(_llm_steps_pre) if _llm_steps_pre else 0
-                    _condensed_count = len(_context_result.condensed_sa_plan)
 
-                    if _llm_count_pre != _condensed_count:
-                        logger.info(
-                            "[PLANNING] Step count validation FAILED: LLM=%d, "
-                            "condensed=%d — rebuilding narrative + JSON from "
-                            "condensed plan before UI send",
-                            _llm_count_pre,
-                            _condensed_count,
-                        )
-                        # Build corrected ```json block
-                        _corrected_json_str = json.dumps(
-                            list(_context_result.condensed_sa_plan), indent=2
-                        )
+                    if _m1_has_condensed_plan:
+                        _llm_steps_pre = self._try_extract_plan_steps(_full_content_pre)
+                        _llm_count_pre = len(_llm_steps_pre) if _llm_steps_pre else 0
+                        _condensed_count = len(_context_result.condensed_sa_plan)
 
-                        # ── Rebuild narrative from condensed plan ─────────────
-                        # The UI renders the markdown narrative (Phase headings,
-                        # Step bullet points) as the visual plan.  The ```json
-                        # block is data for downstream processing.  When the LLM
-                        # generates a wrong step count, its narrative describes
-                        # steps that don't match the condensed plan.  We must
-                        # rebuild the narrative from the condensed plan data so
-                        # the visual display matches the JSON.
-
-                        # Keep the LLM's intro paragraphs (before first **Phase)
-                        _phase_heading_match = re.search(
-                            r"\n\*\*Phase\s+\d+",
-                            _full_content_pre,
-                        )
-                        if _phase_heading_match:
-                            _intro_text = _full_content_pre[
-                                : _phase_heading_match.start()
-                            ].rstrip()
-                        else:
-                            # No phase heading found — use text before ```json
-                            _json_block_start = _full_content_pre.find("```")
-                            if _json_block_start > 0:
-                                _intro_text = _full_content_pre[
-                                    :_json_block_start
-                                ].rstrip()
-                            else:
-                                _intro_text = ""
-
-                        # Extract tail text after the ```json array block
-                        # (closing line + question form)
-                        _array_block_match = re.search(
-                            r"```(?:json)?\s*\[[\s\S]*?\]\s*```",
-                            _full_content_pre,
-                        )
-                        _tail_text = ""
-                        if _array_block_match:
-                            _tail_text = _full_content_pre[
-                                _array_block_match.end() :
-                            ].strip()
-
-                        # Count phases
-                        _phase_names_ordered: list[str] = []
-                        _seen_phases: set[str] = set()
-                        for _cs in _context_result.condensed_sa_plan:
-                            _p = _cs.get("Phase", "")
-                            if _p and _p not in _seen_phases:
-                                _phase_names_ordered.append(_p)
-                                _seen_phases.add(_p)
-                        _num_phases = len(_phase_names_ordered)
-
-                        # Fix step/phase count in intro text
-                        _intro_text = re.sub(
-                            r"(\d+)\s+phases?,\s*(\d+)\s+steps",
-                            f"{_num_phases} phases, {_condensed_count} steps",
-                            _intro_text,
-                        )
-
-                        # Build narrative from condensed plan steps
-                        _narrative_lines: list[str] = []
-                        _current_phase = ""
-                        _current_subphase = ""
-                        for _step_idx, _cs in enumerate(
-                            _context_result.condensed_sa_plan
-                        ):
-                            _s_phase = _cs.get("Phase", "")
-                            _s_subphase = _cs.get("SubPhase", "")
-                            _s_name = _cs.get("Step Name", "")
-                            _s_desc = _cs.get("Description", "")
-                            _s_no = _step_idx + 1
-
-                            if _s_phase != _current_phase:
-                                _current_phase = _s_phase
-                                _current_subphase = ""
-                                if _narrative_lines:
-                                    _narrative_lines.append("")
-                                _narrative_lines.append(f"**{_s_phase}**")
-                                _narrative_lines.append("")
-
-                            if _s_subphase and _s_subphase != _current_subphase:
-                                _current_subphase = _s_subphase
-                                _narrative_lines.append(f"  *{_s_subphase}*")
-                                _narrative_lines.append("")
-
-                            # Truncate description to first sentence for narrative
-                            _short_desc = (
-                                _s_desc.split(". ")[0] + "." if _s_desc else ""
-                            )
-                            _narrative_lines.append(
-                                f"  - Step {_s_no}: {_s_name} \u2014 {_short_desc}"
-                            )
-                            _narrative_lines.append("")
-
-                        _narrative_text = "\n".join(_narrative_lines)
-
-                        # Assemble corrected content:
-                        # intro + narrative + ```json block + tail
-                        _corrected_content = _intro_text
-                        if _narrative_text:
-                            _corrected_content += f"\n\n{_narrative_text}"
-                        _corrected_content += f"\n```json\n{_corrected_json_str}\n```"
-                        if _tail_text:
-                            _corrected_content += f"\n\n{_tail_text}"
-
-                        # Verify the corrected content has the right step count
-                        _post_steps = self._try_extract_plan_steps(_corrected_content)
-                        _post_count = len(_post_steps) if _post_steps else 0
-                        if _post_count != _condensed_count:
-                            logger.warning(
-                                "[PLANNING] Post-rebuild verification FAILED: "
-                                "post_count=%d, expected=%d",
-                                _post_count,
+                        if _llm_count_pre != _condensed_count:
+                            logger.info(
+                                "[PLANNING] Step count mismatch: LLM=%d, condensed=%d — "
+                                "replacing JSON block and stripping markdown narrative",
+                                _llm_count_pre,
                                 _condensed_count,
                             )
-
-                        logger.info(
-                            "[PLANNING] Rebuilt narrative from condensed plan: "
-                            "phases=%d, steps=%d, intro_len=%d, "
-                            "narrative_len=%d, tail_len=%d, total_len=%d",
-                            _num_phases,
-                            _condensed_count,
-                            len(_intro_text),
-                            len(_narrative_text),
-                            len(_tail_text),
-                            len(_corrected_content),
-                        )
-
-                        # Re-emit as line-by-line SSE events so the UI can
-                        # render incrementally (matching the original stream format).
-                        _m1_buffered_events.clear()
-                        for _line in _corrected_content.split("\n"):
-                            _m1_buffered_events.append(
-                                _response_builder.format_sse_event(
-                                    {"type": "content", "content": _line + "\n"}
-                                )
+                            # Build corrected ```json block
+                            _corrected_json_str = json.dumps(
+                                list(_context_result.condensed_sa_plan), indent=2
                             )
 
-                        # Update the response builder's accumulated content
-                        # so downstream code (_full_content) sees the fix.
-                        _response_builder.context.total_content = _corrected_content
-                        _ui_steps_post = self._try_extract_plan_steps(
-                            _response_builder.context.total_content
-                        )
-                        logger.info(
-                            "[PLANNING] Corrected ```json block: %d steps "
-                            "(was %d from LLM, outbound=%d, events=%d)",
-                            _condensed_count,
-                            _llm_count_pre,
-                            len(_ui_steps_post) if _ui_steps_post else 0,
-                            len(_m1_buffered_events),
-                        )
+                            # Extract intro text (before markdown plan or JSON block)
+                            _phase_heading_match = re.search(
+                                r"\n(?:- )?\*\*Phase[\s:]",
+                                _full_content_pre,
+                                re.IGNORECASE,
+                            )
+                            if not _phase_heading_match:
+                                # Fallback: look for Activity N: / Step N: bullet lines
+                                _phase_heading_match = re.search(
+                                    r"\n\s{0,6}[-*] (?:Activity|Step) \d+[:\.]",
+                                    _full_content_pre,
+                                    re.IGNORECASE,
+                                )
+                            if _phase_heading_match:
+                                _intro_text = _full_content_pre[
+                                    : _phase_heading_match.start()
+                                ].rstrip()
+                            else:
+                                # No plan heading found — check for code fence
+                                _json_block_start = _full_content_pre.find("```")
+                                if _json_block_start > 0:
+                                    _intro_text = _full_content_pre[
+                                        :_json_block_start
+                                    ].rstrip()
+                                else:
+                                    # total_content is all prose (no fences) — keep it all
+                                    _intro_text = _full_content_pre.rstrip()
+
+                            # Extract tail text after the ```json array block
+                            _array_block_match = re.search(
+                                r"```(?:json)?\s*\[[\s\S]*?\]\s*```",
+                                _full_content_pre,
+                            )
+                            _tail_text = ""
+                            if _array_block_match:
+                                _tail_text = _full_content_pre[
+                                    _array_block_match.end() :
+                                ].strip()
+
+                            # Fix step/phase count mentions in intro text
+                            _phase_names_ordered: list[str] = []
+                            _seen_phases: set[str] = set()
+                            for _cs in _context_result.condensed_sa_plan:
+                                _p = _cs.get("Phase", "")
+                                if _p and _p not in _seen_phases:
+                                    _phase_names_ordered.append(_p)
+                                    _seen_phases.add(_p)
+                            _num_phases = len(_phase_names_ordered)
+                            _intro_text = re.sub(
+                                r"(\d+)\s+phases?,\s*(\d+)\s+steps",
+                                f"{_num_phases} phases, {_condensed_count} steps",
+                                _intro_text,
+                            )
+
+                            # Assemble corrected content: intro + JSON block only
+                            # (no markdown narrative — frontend renders from JSON)
+                            _corrected_content = _intro_text
+                            _corrected_content += (
+                                f"\n\n```json\n{_corrected_json_str}\n```"
+                            )
+                            if _tail_text:
+                                _corrected_content += f"\n\n{_tail_text}"
+
+                            _post_steps = self._try_extract_plan_steps(_corrected_content)
+                            _post_count = len(_post_steps) if _post_steps else 0
+                            if _post_count != _condensed_count:
+                                logger.warning(
+                                    "[PLANNING] Post-correction verification FAILED: "
+                                    "post_count=%d, expected=%d",
+                                    _post_count,
+                                    _condensed_count,
+                                )
+
+                            logger.info(
+                                "[PLANNING] Corrected JSON block: condensed=%d steps "
+                                "(was %d from LLM), post=%d, intro_len=%d, tail_len=%d",
+                                _condensed_count,
+                                _llm_count_pre,
+                                _post_count,
+                                len(_intro_text),
+                                len(_tail_text),
+                            )
+
+                            _m1_buffered_events.clear()
+                            for _line in _corrected_content.split("\n"):
+                                _m1_buffered_events.append(
+                                    _response_builder.format_sse_event(
+                                        {"type": "content", "content": _line + "\n"}
+                                    )
+                                )
+                            _response_builder.context.total_content = _corrected_content
+
+                        else:
+                            # Step count is correct — filter plan markdown from events
+                            _before = len(_m1_buffered_events)
+                            _m1_buffered_events = self._filter_plan_events(
+                                _m1_buffered_events
+                            )
+                            _after = len(_m1_buffered_events)
+                            if _after < _before:
+                                logger.info(
+                                    "[PLANNING] Step count OK (%d), filtered %d plan "
+                                    "markdown events from Method One content",
+                                    _llm_count_pre,
+                                    _before - _after,
+                                )
+                                _response_builder.context.total_content = (
+                                    self._strip_plan_markdown(_full_content_pre)
+                                )
+                            else:
+                                logger.info(
+                                    "[PLANNING] Step count OK (%d), no plan markdown "
+                                    "events found",
+                                    _llm_count_pre,
+                                )
+
                     else:
-                        logger.info(
-                            "[PLANNING] Step count validation OK: LLM=%d matches "
-                            "condensed=%d — sending as-is",
-                            _llm_count_pre,
-                            _condensed_count,
+                        # Non-Method-One buffer mode (REFINED_JOURNEY / INDICATIVE_JOURNEY)
+                        # — filter plan markdown events the model emitted
+                        _before = len(_m1_buffered_events)
+                        _m1_buffered_events = self._filter_plan_events(
+                            _m1_buffered_events
                         )
+                        _after = len(_m1_buffered_events)
+                        if _after < _before:
+                            logger.info(
+                                "[PLANNING] Filtered %d plan markdown events from "
+                                "buffered response (was %d, now %d events)",
+                                _before - _after,
+                                _before,
+                                _after,
+                            )
+                            _response_builder.context.total_content = (
+                                self._strip_plan_markdown(_full_content_pre)
+                            )
+                        else:
+                            logger.info(
+                                "[PLANNING] No plan markdown events found in buffered "
+                                "response (%d events, content_len=%d)",
+                                _before,
+                                len(_full_content_pre),
+                            )
 
                     for _buf_idx, _buffered_evt in enumerate(_m1_buffered_events):
                         # Log first event's content (the corrected full block)
@@ -5608,6 +5817,12 @@ class JourneyBuilderService:
                     len(_full_content),
                     len(_response_builder.context.total_content),
                 )
+
+                _conversation_title_event = (
+                    _response_builder.build_conversation_title_event(_full_content)
+                )
+                if _conversation_title_event:
+                    yield _conversation_title_event
 
                 # Re-emit journey_source with resolved model when original was "auto"
                 _resolved = _response_builder.get_resolved_model()
@@ -5740,11 +5955,18 @@ class JourneyBuilderService:
 
                 async def _run_agent_matching_and_embed(plan_steps):
                     """Run agent matching and return (payload_dict, hidden_comment_str)."""
+                    # Build matching flags from journey subtype classification.
+                    # Code Builder and Deployer agents are only eligible for
+                    # forward-engineering journeys.
+                    _matching_flags = {
+                        "is_forward_eng": _skip_retrieval_forward_eng,
+                    }
                     return await self._plan_parser.run_agent_matching_and_embed(
                         plan_steps=plan_steps,
                         workflow_id=wf.id,
                         tenant_id=tenant_id,
                         content=_full_content,
+                        matching_flags=_matching_flags,
                     )
 
                 if (
@@ -5753,7 +5975,7 @@ class JourneyBuilderService:
                     or _plan_steps_current
                 ):
                     if _plan_steps_current and (
-                        _has_context_form or _is_presynth_rescue
+                        _has_context_form or _is_presynth_rescue or _context_gather_modify
                     ):
                         # ── DRAFT: first time a plan has been generated ───────────
                         # No existing plan on workflow → this is the initial draft.
@@ -5836,6 +6058,29 @@ class JourneyBuilderService:
                         _eval_phase = EvaluationPhase.INDICATIVE
                         _eval_pending = True
                         _eval_with_context = _full_content
+                        # ── Re-emit context form if LLM didn't ───────────────
+                        # When modifying during context gathering, the LLM may
+                        # only acknowledge + emit the updated plan without
+                        # re-asking the context question.  Re-emit the last
+                        # known context form so the frontend includes it in the
+                        # next turn's messages (otherwise phase detection falls
+                        # to INDICATIVE_JOURNEY and triggers a new plan).
+                        if _context_gather_modify and not _has_context_form:
+                            _last_form = self._extract_last_context_form(
+                                request.messages
+                            )
+                            if _last_form:
+                                yield _response_builder.format_sse_event(
+                                    {
+                                        "type": "content",
+                                        "content": "\n\nNow, let's continue with context gathering:\n\n" + _last_form + "\n",
+                                    }
+                                )
+                                logger.info(
+                                    "[PLANNING] Workflow %s — re-emitted last context "
+                                    "form after modify (LLM did not re-ask)",
+                                    wf.id,
+                                )
                         yield _emitter.thinking_in_progress()
 
                     elif _plan_steps_current:
@@ -7282,6 +7527,105 @@ class JourneyBuilderService:
         """Detect if the LLM output looks like a structured plan with phases/steps."""
         return self._plan_parser.try_extract_plan_steps(content)
 
+    @staticmethod
+    def _strip_plan_markdown(content: str) -> str:
+        """Remove markdown plan hierarchy from LLM response.
+
+        Note: total_content (what this receives) contains only prose text from the
+        LLM delta stream. JSON code blocks go through a separate SSE path and are
+        NOT present here, so we strip from the plan heading to end-of-content.
+        """
+        # Match the start of a markdown plan section:
+        # "- **Phase 1:" or "**Phase 1:" (with or without leading bullet)
+        plan_start = re.search(
+            r"\n(?:- )?\*\*Phase[\s:]",
+            content,
+            re.IGNORECASE,
+        )
+        # Fallback: detect "- Activity N:" or "- Step N:" bullet lists
+        if not plan_start:
+            plan_start = re.search(
+                r"\n\s{0,6}[-*] (?:Activity|Step) \d+[:\.]",
+                content,
+                re.IGNORECASE,
+            )
+
+        if plan_start is None:
+            return content  # No markdown plan found — nothing to strip
+
+        intro = content[: plan_start.start()].rstrip()
+
+        # If a code fence appears AFTER the plan heading, keep intro + from fence.
+        # (Rare case where JSON is somehow in total_content.)
+        code_fence_pos = content.find("```", plan_start.start())
+        if code_fence_pos > plan_start.start():
+            remainder = content[code_fence_pos:]
+            return (intro + "\n\n" + remainder) if intro else remainder
+
+        # No code fence after plan — strip markdown plan to end of content.
+        # Frontend renders the plan from EXECUTION_PAYLOAD in the logger/IH event.
+        return intro
+
+    @staticmethod
+    def _filter_plan_events(events: list[str]) -> list[str]:
+        """Filter buffered SSE events to remove plan markdown content lines.
+
+        Scans line-level content events. On detecting a plan section header
+        (Phase / Activity / Step), suppresses that event and all subsequent
+        content events. Non-content events (metadata, logger, etc.) are always
+        kept so the EXECUTION_PAYLOAD and other signals are preserved.
+        """
+        in_plan = False
+        filtered: list[str] = []
+
+        for evt in events:
+            if not evt.startswith("data: "):
+                filtered.append(evt)
+                continue
+
+            data_str = evt[6:].strip()
+            if not data_str or data_str == "[DONE]":
+                filtered.append(evt)
+                continue
+
+            try:
+                evt_data = json.loads(data_str)
+            except (ValueError, KeyError):
+                filtered.append(evt)
+                continue
+
+            if evt_data.get("type") != "content":
+                # Always keep non-content events (metadata, logger/IH, etc.)
+                filtered.append(evt)
+                continue
+
+            line = evt_data.get("content", "")
+            stripped_line = line.strip()
+
+            if not in_plan:
+                # Detect plan section start — cover all model formats:
+                #   - **Phase 1:   (Claude / GPT bullet bold)
+                #   - **Phase 1**  (bold without colon)
+                #   ## Phase 1:   (heading syntax)
+                #   - Activity 1: (no Phase heading, direct Activity list)
+                #   - Step 1:
+                if (
+                    re.search(r"^-?\s*\*\*Phase[\s:\*]", stripped_line, re.IGNORECASE)
+                    or re.search(r"^#{1,4}\s+Phase[\s:]", stripped_line, re.IGNORECASE)
+                    or re.search(
+                        r"^-\s+(?:Activity|Step)\s+\d+[:\.]",
+                        stripped_line,
+                        re.IGNORECASE,
+                    )
+                ):
+                    in_plan = True
+
+            if not in_plan:
+                filtered.append(evt)
+            # else: drop — it's part of the plan markdown the model emitted
+
+        return filtered
+
     def _extract_context_gathering(
         self,
         content: str,
@@ -7458,10 +7802,12 @@ class JourneyBuilderService:
         tenant_id: str,
         on_parsing_event: Callable[[str, dict], Awaitable[None]] | None = None,
         active_skill: str | None = None,
+        matching_flags: dict | None = None,
     ) -> dict | None:
         """Parse LLM text to detect a workflow plan and assign agents."""
         return await self._plan_parser.parse_workflow_plan_from_content(
-            content, tenant_id, on_parsing_event, active_skill=active_skill
+            content, tenant_id, on_parsing_event, active_skill=active_skill,
+            matching_flags=matching_flags,
         )
 
     def _construct_narrative_with_real_agents(

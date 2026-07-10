@@ -783,7 +783,7 @@ class DocumentProcessor:
         if project_context.has_itsm_repo():
             parts.append("Project Type: itsm")
             parts.append(f"GitHub Repository: {project_context.github_url}")
-            branch = project_context.github_branch or "main"
+            branch = project_context.github_branch
             parts.append(f"GitHub Branch: {branch}")
             parts.append(
                 "NOTE: This is an ITSM engineering project and the GitHub "
@@ -800,6 +800,57 @@ class DocumentProcessor:
                 "The access token is held securely server-side and "
                 "forwarded to the orchestrator at execution time."
             )
+        # ── Generic / reverse_eng repository fields ───────────────────────
+        # When the project context carries a repo URL (type is empty or
+        # 'reverse_eng'), surface whatever is already known and instruct
+        # the LLM to ask the user for any of the three values that are
+        # still missing before proceeding.  All three fields share the
+        # same ask-if-missing behaviour for the reverse_eng flow.
+        elif project_context.github_url or (
+            (project_context.type or "").strip().lower() == "reverse_eng"
+        ):
+            branch = project_context.github_branch or ""
+            has_url = bool(project_context.github_url)
+            has_branch = bool(branch)
+            has_token = bool(project_context.github_token)
+            has_output_doc_branch = bool(project_context.output_doc_branch)
+
+            if has_url:
+                parts.append(f"GitHub Repository: {project_context.github_url}")
+            if has_branch:
+                parts.append(f"GitHub Branch: {branch}")
+            if has_output_doc_branch:
+                parts.append(f"Output Doc Branch: {project_context.output_doc_branch}")
+
+            missing: list[str] = []
+            if not has_url:
+                missing.append("the GitHub repository URL")
+            if not has_branch:
+                missing.append("the branch name (default: main)")
+            if not has_token:
+                missing.append("a Personal Access Token (PAT) for the repository")
+            if not has_output_doc_branch:
+                missing.append("the output documentation branch (outputDocBranch)")
+
+            if missing:
+                missing_str = ", ".join(missing)
+                parts.append(
+                    f"NOTE: Before building the journey plan, ask the user "
+                    f"for the following missing information: {missing_str}. "
+                    "Collect ALL missing values in a single message before "
+                    "proceeding. Once all four values (repository URL, "
+                    "branch, PAT token, and output documentation branch) "
+                    "are available — whether from the project context above "
+                    "or from the user's reply — use them directly and do "
+                    "not ask again."
+                )
+            else:
+                parts.append(
+                    "NOTE: The GitHub repository URL, branch, PAT token, and "
+                    "output documentation branch are all pre-supplied above. "
+                    "Use them directly and do not ask the user for any "
+                    "repository credentials."
+                )
 
         # When client AND industry are already known, instruct the LLM to skip
         # context-gathering questions that duplicate this information.

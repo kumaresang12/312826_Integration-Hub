@@ -427,6 +427,13 @@ class ProjectContext(BaseModel):
             "step-execution metadata."
         ),
     )
+    output_doc_branch: str = Field(
+        default="",
+        description=(
+            "Branch where the generated documentation will be pushed "
+            "(reverse_eng flow). Collected as Context Q4 by the skill."
+        ),
+    )
 
     # ── RCA / generic agent metadata fields ──────────────────────────────
     # Passed by the canvas alongside ITSM fields.  These flow into
@@ -502,7 +509,24 @@ class ProjectContext(BaseModel):
                 if k == "project_context":
                     continue
                 merged[k] = v
-            return merged
+            data = merged
+
+        # ── reverse_eng alias normalisation ──────────────────────────────
+        # The test-chat UI sends the short field names that match the
+        # reverseeng-013 input_schema source object (``url``, ``branch``,
+        # ``token``).  Map them to the canonical ProjectContext names so
+        # the rest of the backend receives github_url / github_branch /
+        # github_token as usual.  Top-level canonical names always win.
+        if isinstance(data, dict) and data.get("type") == "reverse_eng":
+            if data.get("url") and not data.get("github_url"):
+                data["github_url"] = data["url"]
+            if data.get("branch") and not data.get("github_branch"):
+                data["github_branch"] = data["branch"]
+            if data.get("token") and not data.get("github_token"):
+                data["github_token"] = data["token"]
+            if data.get("outputDocBranch") and not data.get("output_doc_branch"):
+                data["output_doc_branch"] = data["outputDocBranch"]
+
         return data
 
 

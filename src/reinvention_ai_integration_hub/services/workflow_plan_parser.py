@@ -796,6 +796,7 @@ class WorkflowPlanParser:
         tenant_id: str,
         on_parsing_event: Callable[[str, dict], Awaitable[None]] | None = None,
         active_skill: str | None = None,
+        matching_flags: dict | None = None,
     ) -> dict | None:
         """
         Parse the LLM's text content to detect a workflow plan and use WorkflowMatchingService
@@ -804,6 +805,9 @@ class WorkflowPlanParser:
         ``active_skill`` (when supplied — e.g. ``"itsm_engineering"``) is
         forwarded to the matching service so it can apply skill-specific
         overrides such as pinning every step to the ITSM A2A orchestrator.
+
+        ``matching_flags`` controls agent eligibility (see
+        ``run_agent_matching_and_embed`` for supported keys).
         """
         if not content:
             return None
@@ -1037,6 +1041,7 @@ class WorkflowPlanParser:
                 tenant_id=tenant_id,
                 model_name=os.getenv("AGENT_MATCHING_MODEL"),
                 active_skill=active_skill,
+                matching_flags=matching_flags,
             )
 
             matches = execution_payload.get("matches", [])
@@ -1226,8 +1231,17 @@ class WorkflowPlanParser:
         workflow_id: str,
         tenant_id: str,
         content: str = "",
+        matching_flags: dict | None = None,
     ) -> tuple[dict | None, str | None]:
-        """Run agent matching and return (payload_dict, hidden_comment_str)."""
+        """Run agent matching and return (payload_dict, hidden_comment_str).
+
+        Args:
+            matching_flags: Optional dict of boolean flags that control which
+                agents are eligible for matching. Currently supported:
+                - ``is_forward_eng`` (bool): When True, Code Builder and
+                  Deployer agents are eligible. When False/absent they are
+                  excluded from the catalogue.
+        """
         try:
             # ========== PHASE 2a: MCP Tool matching (market-research only) ==========
             # TODO - Market Research UMP - Demo (Not product due to scripted flow)
@@ -1378,6 +1392,7 @@ class WorkflowPlanParser:
                 workflow_payload=plan_steps,
                 tenant_id=tenant_id,
                 model_name=os.getenv("AGENT_MATCHING_MODEL"),
+                matching_flags=matching_flags,
             )
 
             # ========== Enrich matches with toolMetadata from Phase 2a ==========

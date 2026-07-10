@@ -3386,10 +3386,9 @@ Standard Approach: {sa_name}
   of the appropriate phase.
 - The step count in your refined ```json block MUST equal the original count below
   (plus any explicitly user-requested additions).
-- Output the refined plan with the preserved structure and enriched descriptions.
-- Then emit the EXECUTION_PAYLOAD JSON with the same structure.
-
-**Reference Plan (preserve EXACTLY — only enrich descriptions):**
+- Emit the EXECUTION_PAYLOAD JSON with the same structure as the ONLY representation
+  of the refined plan. DO NOT re-print the phase/sub-phase/step hierarchy as markdown
+  in chat.
 
 """
                 elif _chat_doc_text_fmt or _user_goal_fmt:
@@ -3410,16 +3409,15 @@ Standard Approach: {sa_name}
 {_goal_section}
 ⛔ MANDATORY INSTRUCTION — DO NOT IGNORE:
 This plan has ALREADY been adapted to the user's goal and context by the backend.
-You MUST copy this plan exactly into your Turn 1 response.
+You MUST copy the JSON Block below exactly into your Turn 1 response.
 Do NOT generate your own plan. Do NOT rename, summarise, condense, or rewrite it.
 Do NOT call any MCP tools. The plan is already complete and domain-specific.{_doc_note}
 Steps to follow:
 1. Write your welcome greeting (1-2 sentences)
-2. Copy the Markdown Plan below WORD-FOR-WORD (preserve Phase → Sub-Phase → Steps hierarchy)
-3. Copy the JSON Block below EXACTLY as shown
-4. Ask Context Question 1
-
-**Markdown Plan to Output (copy exactly — Phase → Sub-Phase → Steps):**
+2. Copy the JSON Block below EXACTLY (the ```json [...] ``` block) — this is the
+   ONLY representation of the plan you must emit. DO NOT also print the phase/
+   sub-phase/step hierarchy as markdown in chat.
+3. Ask Context Question 1
 
 """
                 else:
@@ -3429,35 +3427,18 @@ Steps to follow:
 Standard Approach: {sa_name}
 
 ⛔ MANDATORY INSTRUCTION — DO NOT IGNORE:
-You MUST copy this plan exactly into your Turn 1 response.
+You MUST copy the JSON Block below exactly into your Turn 1 response.
 Do NOT generate your own plan. Do NOT summarise, condense, or rewrite it.
 Do NOT call any MCP tools. The plan is already complete.
 
 Steps to follow:
 1. Write your welcome greeting (1-2 sentences)
-2. Copy the Markdown Plan below WORD-FOR-WORD (preserve Phase → Sub-Phase → Steps hierarchy)
-3. Copy the JSON Block below EXACTLY as shown
-4. Ask Context Question 1
-
-**Markdown Plan to Output (copy exactly — Phase → Sub-Phase → Steps):**
+2. Copy the JSON Block below EXACTLY (the ```json [...] ``` block) — this is the
+   ONLY representation of the plan you must emit. DO NOT also print the phase/
+   sub-phase/step hierarchy as markdown in chat.
+3. Ask Context Question 1
 
 """
-                # Build markdown representation
-                current_phase = ""
-                current_subphase = ""
-                for step in condensed_steps:
-                    if step["Phase"] != current_phase:
-                        current_phase = step["Phase"]
-                        current_subphase = ""
-                        pre_made_plan += f"\n**{current_phase}**\n\n"
-                    sub_phase = step.get("SubPhase", "")
-                    if sub_phase and sub_phase != current_subphase:
-                        current_subphase = sub_phase
-                        pre_made_plan += f"  *{current_subphase}*\n\n"
-                    step_no = step["Step No."].replace("Step: ", "")
-                    indent = "  " if sub_phase else ""
-                    pre_made_plan += f"{indent}- Step {step_no}: {step['Step Name']} — {step['Description']}\n"
-
                 # Build JSON representation
                 if _is_refinement:
                     pre_made_plan += f"""

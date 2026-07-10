@@ -100,8 +100,8 @@ def _get_session() -> requests.Session:
 
 
 # Import executor domain models
-from .agent_auth_provider import get_auth_provider
 from .hitl_detector import HITLDetector, HITLScenario
+from .marketplace_auth import resolve_agent_auth_headers
 from .models import (
     ExecutionStatus,
     StepContext,
@@ -1088,6 +1088,15 @@ class ExecuteStepActivity(Activity):
                     f"{list(output_data.keys())}"
                 )
 
+            # Verbose marker (Mode A stream-collect or Mode B agent-upload) is
+            # stashed on the step context by the agent-call helpers. Promote it
+            # onto the result so it can be surfaced as an additive SSE field.
+            verbose_info = None
+            if context and isinstance(context.metadata, dict):
+                verbose_info = context.metadata.pop("__verbose__", None)
+            if verbose_info:
+                result_metadata["verbose"] = verbose_info
+
             return StepResult(
                 step_id=step.step_id,
                 status=ExecutionStatus.SUCCESS,
@@ -1097,13 +1106,14 @@ class ExecuteStepActivity(Activity):
                 duration_ms=duration_ms,
                 agent_used=agent.agent_id,
                 metadata=result_metadata,
+                verbose=verbose_info,
                 started_at=started_at,
                 completed_at=datetime.utcnow(),
             )
 
         except Exception as e:
             duration_ms = int((time.time() - start_time) * 1000)
-            error_msg = str(e)
+            error_msg = str(e).strip() or f"{type(e).__name__}"
 
             logger.error(
                 f"Step {step.step_id} failed after {duration_ms}ms: {error_msg}",
@@ -1285,6 +1295,275 @@ class ExecuteStepActivity(Activity):
         )
 
         return "\n".join(prompt_parts)
+
+    @staticmethod
+    def _build_a2a_context_input(
+        context: "StepContext",
+        max_preview_chars: int = 500,
+    ) -> str:
+        """Build a clean, coherent input string for A2A agents.
+
+        Mirrors the structure of ``_build_task_prompt`` — step description
+        followed by inline previous-step previews — but strips all IH pipeline
+        framing ("You are executing Step...", "Your task:", "Deliver your
+        response...").  A2A agents are purpose-built and only need the plain
+        task description plus concrete context from prior steps.
+
+        The output is used as the sole ``input`` / ``text`` / ``prompt`` value
+        sent to the agent, replacing the earlier approach of concatenating a
+        raw "--- Previous Step Outputs ---" block.
+        """
+        step = context.step
+        parts: list[str] = []
+
+        # Primary task — step description is the authoritative instruction.
+        if step.description:
+            parts.append(step.description)
+        elif getattr(step, "name", None):
+            parts.append(step.name)
+
+        # Previous step context (last 3, matching _build_task_prompt).
+        if context.previous_results:
+            successful = [
+                p
+                for p in context.previous_results[-3:]
+                if getattr(p, "status", None) == ExecutionStatus.SUCCESS
+            ]
+            if successful:
+                parts.append("")
+                parts.append("Context from previous steps:")
+                for prev in successful:
+                    preview = ""
+                    _out: str | None = getattr(prev, "output", None)
+                    if _out:
+                        # Inline single-line preview — same as _build_task_prompt
+                        preview = (
+                            _out[:max_preview_chars]
+                            .replace("\n", " ")
+                            .strip()
+                        )
+                    elif getattr(prev, "output_data", None):
+                        # Scalar fields only — strip A2A protocol containers
+                        clean = {
+                            k: v
+                            for k, v in prev.output_data.items()
+                            if k
+                            not in (
+                                "artifacts",
+                                "parts",
+                                "messages",
+                                "status",
+                                "jsonrpc",
+                                "id",
+                            )
+                            and isinstance(v, (str, int, float, bool))
+                            and v
+                        }
+                        if clean:
+                            preview = json.dumps(clean, default=str)[
+                                :max_preview_chars
+                            ]
+                    if preview:
+                        parts.append(f"- {prev.step_id}: {preview}")
+                parts.append("")
+
+        return "\n".join(parts).strip()
+
+    async def _llm_synthesize_agent_input(
+        self,
+        context: "StepContext",
+        agent: "ResolvedAgent",
+        input_field_name: str,
+        input_field_description: str | None,
+        model: str | None = None,
+    ) -> str:
+        """LLM-synthesize a valid natural-language input for an A2A agent.
+
+        Rather than blindly concatenating the step description with raw
+        previous-step output, this asks the LLM to act as an orchestrator and
+        craft a single, self-contained instruction for the downstream agent's
+        primary free-text field.  The LLM is given:
+
+          * the agent's name and description (what the agent does),
+          * the target input field's own schema ``description`` (what kind of
+            text the field expects),
+          * the current step's name and description (the task to perform),
+          * a clean summary of previous-step outputs,
+          * the conversation summary and safe journey metadata.
+
+        Returns the synthesized string.  On any failure (LLM error, empty
+        response), it falls back to the deterministic
+        ``_build_a2a_context_input`` builder so the call never breaks.
+        """
+        step = context.step
+        _fallback = self._build_a2a_context_input(context) or (
+            step.description or step.name or ""
+        )
+
+        try:
+            prev_md = _extract_md_context(context.previous_results)
+            raw_outputs = self._extract_raw_tool_outputs(context.previous_results)
+
+            _conversation_summary_text = ""
+            if context.metadata:
+                _cs = context.metadata.get("conversation_summary")
+                if isinstance(_cs, str):
+                    _conversation_summary_text = _cs.strip()
+
+            user_parts: list[str] = [
+                f"Downstream agent: {agent.agent_name or agent.agent_id}",
+            ]
+            if agent.description:
+                user_parts.append(f"Agent purpose: {agent.description}")
+            user_parts.extend(
+                [
+                    "",
+                    f"You are preparing the value for the agent's "
+                    f"'{input_field_name}' input field.",
+                ]
+            )
+            if input_field_description:
+                user_parts.append(
+                    f"Field '{input_field_name}' expects: "
+                    f"{input_field_description}"
+                )
+            user_parts.extend(
+                [
+                    "",
+                    f"## Current step to execute",
+                    f"Step name: {step.name}",
+                    f"Step description: {step.description or step.name}",
+                ]
+            )
+            if getattr(step, "justification", None):
+                user_parts.append(f"Why this agent was selected: {step.justification}")
+
+            if _conversation_summary_text:
+                user_parts.extend(
+                    [
+                        "",
+                        "## Conversation summary",
+                        _conversation_summary_text,
+                    ]
+                )
+
+            if context.metadata:
+                _safe_metadata = {
+                    k: (
+                        "<redacted>"
+                        if "token" in k.lower() or "secret" in k.lower()
+                        else v
+                    )
+                    for k, v in context.metadata.items()
+                    if not k.startswith("_")
+                    and k not in ("executor_backend", "conversation_summary")
+                }
+                if _safe_metadata:
+                    user_parts.extend(
+                        [
+                            "",
+                            "## Journey/execution metadata",
+                            json.dumps(_safe_metadata, indent=2, default=str),
+                        ]
+                    )
+
+            if prev_md:
+                user_parts.extend(
+                    [
+                        "",
+                        "## Output from previous steps (context to incorporate)",
+                        prev_md,
+                    ]
+                )
+            elif raw_outputs:
+                user_parts.extend(
+                    [
+                        "",
+                        "## Raw output from previous steps",
+                        raw_outputs,
+                    ]
+                )
+
+            user_parts.extend(
+                [
+                    "",
+                    "Using the agent purpose, the field's expected input, the "
+                    "current step, and all context above, write the single best "
+                    f"value for the '{input_field_name}' field.",
+                    "",
+                    "Rules:",
+                    "- Produce a clear, self-contained instruction the agent can "
+                    "act on directly — combine the step task with the relevant "
+                    "details from previous steps.",
+                    "- Include concrete facts from previous-step outputs (chosen "
+                    "stack, entities, endpoints, constraints, IDs) that the agent "
+                    "needs, but do NOT dump raw JSON or protocol envelopes.",
+                    "- Write in natural language matching what the field expects. "
+                    "Do NOT invent facts that are not present in the context.",
+                    "- Output ONLY the field value text — no markdown fences, no "
+                    "keys, no JSON wrapper, no commentary.",
+                ]
+            )
+
+            system_content = (
+                "You are an orchestrator that prepares precise, well-formed "
+                "inputs for downstream AI agents. Given an agent's purpose, its "
+                "input field specification, the current task, and prior context, "
+                "you write a single self-contained instruction for that field. "
+                "You never invent facts and you output only the raw field value."
+            )
+
+            connector = MCPConnector(
+                tenant_config=self.tenant_config,
+                transaction_id="a2a-input-synth",
+                product_caller="journey_executor",
+            )
+            effective_model = model or os.getenv(
+                "AGENT_MATCHING_MODEL", "bedrock-claude-sonnet-4-5"
+            )
+            request = ChatCompletionRequest(
+                model=effective_model,
+                messages=[
+                    ChatMessage(role="system", content=system_content),
+                    ChatMessage(role="user", content="\n".join(user_parts)),
+                ],
+                max_tokens=2048,
+                temperature=0.2,
+                stream=False,
+            )
+
+            response = await connector.chat_completion(request)
+            synthesized = self._extract_output(response).strip()
+
+            # Strip accidental markdown fences the model may add.
+            if synthesized.startswith("```"):
+                synthesized = re.sub(
+                    r"^```[^\n]*\n?|\n?```$", "", synthesized
+                ).strip()
+
+            if not synthesized:
+                logger.warning(
+                    "[A2A] LLM input synthesis returned empty for agent %s; "
+                    "using deterministic fallback",
+                    agent.agent_id,
+                )
+                return _fallback
+
+            logger.info(
+                "[A2A] LLM-synthesized '%s' input for agent %s (%d chars)",
+                input_field_name,
+                agent.agent_id,
+                len(synthesized),
+            )
+            return synthesized
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(
+                "[A2A] LLM input synthesis failed for agent %s: %s; "
+                "using deterministic fallback",
+                agent.agent_id,
+                exc,
+            )
+            return _fallback
 
     def _build_chat_request(
         self, prompt: str, agent: "ResolvedAgent"
@@ -1807,6 +2086,156 @@ class ExecuteStepActivity(Activity):
         )
         return base_data, None
 
+    async def _resolve_agent_auth_headers(
+        self, context: StepContext
+    ) -> dict[str, str]:
+        """Resolve auth headers from runtime config and optional marketplace secrets.
+
+        Auth type is read from ``runtime.http_config.auth.type``. Inline credentials
+        in runtime are used when present; otherwise credentials are fetched from
+        the Marketplace secret API when ``metadata.contribution_id`` is available.
+        """
+        agent = context.agent
+
+        caller_token = context.caller_token
+        if not caller_token and context.execution_id:
+            from .caller_token_store import get_caller_token
+
+            caller_token = await get_caller_token(context.execution_id)
+
+        return await resolve_agent_auth_headers(
+            agent.runtime,
+            getattr(agent, "agent_metadata", None) or {},
+            caller_token or "",
+        )
+
+    @staticmethod
+    def _should_stream_collect(agent: Any, response_content_type: str) -> bool:
+        """Decide whether to attempt IH-collect for a streamed response.
+
+        Returns True only when ALL of the following hold:
+          * the agent declares ``agent_card.capabilities.streaming == true``;
+          * the live response content-type indicates a stream
+            (event-stream / ndjson / stream+json);
+          * MinIO credentials are configured.
+
+        Whether the payload is actually uploaded is decided later by
+        ``_collect_stream_to_storage`` based on the payload size vs.
+        ``VERBOSE_SIZE_THRESHOLD_KB`` (default 100 KB).  Agents that declare
+        streaming but return ordinary JSON, or runs without MinIO credentials,
+        fall through to the normal inline JSON path.
+        """
+        try:
+            card = agent.agent_card if isinstance(agent.agent_card, dict) else {}
+            capabilities = card.get("capabilities", {}) if isinstance(card, dict) else {}
+            if not capabilities.get("streaming"):
+                return False
+        except Exception:
+            return False
+
+        ct = (response_content_type or "").lower()
+        is_stream_ct = any(
+            token in ct
+            for token in (
+                "text/event-stream",
+                "application/x-ndjson",
+                "application/stream+json",
+            )
+        )
+        if not is_stream_ct:
+            return False
+
+        from execution_service.executor.verbose_storage import get_verbose_storage
+
+        return get_verbose_storage().is_configured()
+
+    async def _collect_stream_to_storage(
+        self, context: StepContext, response: Any, content_type: str
+    ) -> dict[str, Any] | None:
+        """Collect a streamed agent response, upload to MinIO if over threshold.
+
+        Returns a verbose marker dict when the payload exceeds the configured
+        size threshold (``VERBOSE_SIZE_THRESHOLD_KB``, default 100 KB).
+        Returns ``None`` (never raises) when the payload is below the threshold
+        (caller inlines the response), when content is empty, or when the
+        upload fails, so the caller can degrade gracefully in all cases.
+        """
+        from execution_service.executor.verbose_storage import get_verbose_storage
+
+        try:
+            # requests (stream=False) buffers the full streamed body into
+            # ``response.content`` once the upstream connection closes.
+            content = response.content
+        except Exception as e:  # noqa: BLE001
+            logger.error(f"[VERBOSE] Failed reading streamed response: {e}")
+            return None
+
+        if not content:
+            return None
+
+        storage = get_verbose_storage()
+        payload_kb = len(content) / 1024
+        threshold_kb = storage.size_threshold / 1024
+
+        if not storage.exceeds_threshold(content):
+            logger.info(
+                f"[VERBOSE] Payload {payload_kb:.1f} KB is below threshold "
+                f"{threshold_kb:.0f} KB for step {context.step.step_id}; "
+                "returning inline response"
+            )
+            return None
+
+        logger.info(
+            f"[VERBOSE] Payload {payload_kb:.1f} KB exceeds threshold "
+            f"{threshold_kb:.0f} KB for step {context.step.step_id}; "
+            "uploading to MinIO"
+        )
+
+        uploaded = await storage.upload_and_presign(
+            tenant_id=context.tenant_id,
+            execution_id=context.execution_id,
+            step_id=context.step.step_id,
+            content=content,
+            content_type=content_type,
+        )
+        if not uploaded:
+            return None
+
+        return {
+            "enabled": True,
+            "source": "stream_collect",
+            "url": uploaded["url"],
+            "object_key": uploaded["object_key"],
+            "content_type": uploaded["content_type"],
+            "size": uploaded["size"],
+            "expires_in": uploaded["expires_in"],
+        }
+
+    @staticmethod
+    def _detect_verbose_output_field(
+        output_schema: dict[str, Any], result: dict[str, Any]
+    ) -> dict[str, Any] | None:
+        """Detect a Mode B (agent self-upload) verbose URL field.
+
+        Scans ``output_schema`` for the first field marked ``"verbose": true``
+        that the agent actually returned with a non-empty string URL. Returns a
+        verbose marker dict, or ``None`` when no such field is present.
+        """
+        if not isinstance(output_schema, dict) or not isinstance(result, dict):
+            return None
+        for field_name, field_spec in output_schema.items():
+            if not isinstance(field_spec, dict) or not field_spec.get("verbose"):
+                continue
+            value = result.get(field_name)
+            if isinstance(value, str) and value.strip():
+                return {
+                    "enabled": True,
+                    "source": "agent_upload",
+                    "url": value.strip(),
+                    "field": field_name,
+                }
+        return None
+
     async def _call_agent_api_directly(
         self, context: StepContext
     ) -> tuple[str, dict[str, Any]]:
@@ -1841,11 +2270,9 @@ class ExecuteStepActivity(Activity):
         headers = dict(http_config.get("headers", {}))
         timeout = http_config.get("timeout", 620)
 
-        # Resolve dynamic auth headers via universal auth provider
+        # Resolve auth from runtime (inline credentials or marketplace secret fetch).
         auth_cfg = http_config.get("auth") or {}
-        auth_provider = get_auth_provider()
-        auth_headers = await auth_provider.resolve_auth_headers(auth_cfg)
-        headers.update(auth_headers)
+        headers.update(await self._resolve_agent_auth_headers(context))
 
         # Build full URL
         api_url = f"{base_url}{execute_path}"
@@ -1947,6 +2374,31 @@ class ExecuteStepActivity(Activity):
 
         response.raise_for_status()
 
+        # ── Verbose Mode A: IH stream-collect ─────────────────────────────
+        # When the agent declares streaming capability and the live response is
+        # an actual stream (event-stream / ndjson), collect the full body,
+        # store it in MinIO and return a verbose marker (flag + presigned URL)
+        # instead of inlining the heavy payload. Any other response type falls
+        # through to the normal JSON parsing below, so existing agents that
+        # merely declare ``streaming: true`` but return JSON are unaffected.
+        resp_content_type = response.headers.get("content-type", "")
+        if self._should_stream_collect(agent, resp_content_type):
+            verbose_info = await self._collect_stream_to_storage(
+                context, response, resp_content_type
+            )
+            if verbose_info:
+                context.metadata["__verbose__"] = verbose_info
+                logger.info(
+                    f"[VERBOSE] Stream-collected response for step "
+                    f"{step.step_id} stored at {verbose_info.get('object_key')}"
+                )
+                return "", {}
+            # Storage failed/disabled: degrade gracefully to inline response.
+            logger.warning(
+                f"[VERBOSE] Stream collect/upload unavailable for step "
+                f"{step.step_id}; falling back to inline response"
+            )
+
         # Parse response
         try:
             result = response.json()
@@ -2029,6 +2481,20 @@ class ExecuteStepActivity(Activity):
                 f"Display output ({len(display_output)} chars): "
                 f"{display_output[:200]}..."
             )
+
+            # ── Verbose Mode B: agent self-upload ─────────────────────────
+            # If the agent marked an output field with ``"verbose": true`` and
+            # returned a non-empty URL in it, surface a verbose marker. The URL
+            # also remains in output_data for backward compatibility.
+            verbose_marker = self._detect_verbose_output_field(
+                output_schema, result
+            )
+            if verbose_marker:
+                context.metadata["__verbose__"] = verbose_marker
+                logger.info(
+                    f"[VERBOSE] Agent-upload verbose response detected for step "
+                    f"{step.step_id} (field='{verbose_marker.get('field')}')"
+                )
 
             return display_output, output_data
 
@@ -2127,18 +2593,12 @@ class ExecuteStepActivity(Activity):
         extra_headers: dict[str, str] = {}
         if agent.runtime:
             http_config = agent.runtime.get("http_config") or {}
-            auth_cfg = http_config.get("auth") or {}
-
-            # Use universal auth provider for dynamic token acquisition
-            auth_provider = get_auth_provider()
-            auth_headers = await auth_provider.resolve_auth_headers(auth_cfg)
-            extra_headers.update(auth_headers)
+            extra_headers.update(await self._resolve_agent_auth_headers(context))
 
             # Fallback: merge any static headers from config (for non-auth headers)
             cfg_headers = http_config.get("headers") or {}
             for key, val in cfg_headers.items():
                 if key.lower() in ("authorization", "x-api-key", "x-api-token"):
-                    # Only use static header if auth provider didn't set it
                     if key not in extra_headers and not any(
                         k.lower() == key.lower() for k in extra_headers
                     ):
@@ -2153,32 +2613,88 @@ class ExecuteStepActivity(Activity):
         if agent.agent_card and agent.agent_card.get("name"):
             registry_card = agent.agent_card
 
-        # ── Build the user prompt ──
+        # ── Build the user prompt (LLM/Tier-3 fallback only) ──
+        # _build_task_prompt() produces an LLM-oriented meta-prompt with IH
+        # execution framing ("You are executing Step ...").  It is kept only
+        # for the Tier-3 LLM fallback path below.
         prompt = self._build_task_prompt(context)
 
-        # ── Build structured data from input_schema (if defined) ──
-        # The input_schema tells us what fields to put in the data part.
-        # E.g. {"input": {"type": "string"}, "session_id": {"type": "string"}}
-        # maps to {"input": "<prompt>", "session_id": "<execution_id>"}
+        # Coherent A2A input: step description + inline previous-step previews.
+        # Mirrors _build_task_prompt structure (description → prior context)
+        # but without any IH execution framing.  Used for ALL A2A paths so
+        # agents receive the same quality of context as HTTP/LLM agents.
+
+        # ── Decide A2A part type from input_schema: TextPart vs DataPart ──
+        # A spec-compliant A2A agent that accepts a single free-text input
+        # (e.g. input_schema = {"text": {...}}) MUST receive a TextPart
+        # (kind: text) — NOT a DataPart wrapping {"text": "..."}.  A DataPart
+        # (kind: data) is only correct when the schema genuinely describes
+        # structured input (multiple fields, or a non-text field such as
+        # file_base64).  When ``data_part`` stays None the dispatch below
+        # sends the prompt as a plain TextPart via ``user_input``.
+        _TEXT_FIELD_NAMES = (
+            "input",
+            "prompt",
+            "query",
+            "text",
+            "message",
+            "userintent",
+            "user_intent",
+        )
         data_part: dict[str, Any] | None = None
         input_schema = (agent.runtime or {}).get("input_schema") or {}
 
-        if input_schema:
+        _schema_fields = list(input_schema.keys())
+        is_plain_text_agent = (
+            len(_schema_fields) == 1
+            and _schema_fields[0].lower() in _TEXT_FIELD_NAMES
+        )
+
+        # ── Determine the agent's primary free-text field + its description ──
+        # The LLM uses the field's own schema description to understand what
+        # kind of input the agent expects, then synthesizes a valid prompt.
+        _primary_text_field: str | None = None
+        _primary_text_desc: str | None = None
+        for _fname in _schema_fields:
+            if _fname.lower() in _TEXT_FIELD_NAMES:
+                _primary_text_field = _fname
+                _fspec = input_schema.get(_fname)
+                if isinstance(_fspec, dict):
+                    _primary_text_desc = _fspec.get("description")
+                break
+
+        # ── LLM-synthesized agent input ──
+        # Instead of raw string concatenation, ask the LLM to craft a valid,
+        # self-contained input for the agent using the field's schema
+        # description and ALL available context (step description, upstream
+        # outputs, conversation summary, metadata).  Falls back to the
+        # deterministic concat builder on any failure.
+        _a2a_task_input: str = await self._llm_synthesize_agent_input(
+            context=context,
+            agent=agent,
+            input_field_name=_primary_text_field or "input",
+            input_field_description=_primary_text_desc,
+        )
+
+        if is_plain_text_agent:
+            # Single free-text field → valid A2A TextPart (kind: text).
+            # Leave data_part as None so the dispatch sends user_input=_a2a_task_input.
+            # Previous-step context is already embedded in _a2a_task_input via
+            # _build_a2a_context_input().
+            logger.info(
+                "[A2A] Single text field '%s' → sending coherent context as "
+                "A2A TextPart (kind: text) for agent %s",
+                _schema_fields[0],
+                agent.agent_id,
+            )
+        elif input_schema:
             data_part = {}
             for field_name, field_spec in input_schema.items():
                 spec = field_spec if isinstance(field_spec, dict) else {}
                 # Map well-known field names to context values
                 field_lower = field_name.lower()
-                if field_lower in (
-                    "input",
-                    "prompt",
-                    "query",
-                    "text",
-                    "message",
-                    "userintent",
-                    "user_intent",
-                ):
-                    data_part[field_name] = prompt
+                if field_lower in _TEXT_FIELD_NAMES:
+                    data_part[field_name] = _a2a_task_input
                 elif field_lower in ("session_id", "sessionid"):
                     data_part[field_name] = context.execution_id
                 elif field_lower in ("reset_session", "resetsession"):
@@ -2529,14 +3045,12 @@ class ExecuteStepActivity(Activity):
         # If previous steps produced output_data, merge relevant fields
         # into the data part for downstream dependency injection.
         #
-        # Two strategies:
-        #   1. Direct field match — upstream output_data key matches a
-        #      downstream input_schema field name (e.g. both use "session_id").
-        #   2. Prompt enrichment — when no direct match exists, serialize the
-        #      upstream output_data and append it to the prompt/input field so
-        #      the downstream agent receives the full upstream context
-        #      (e.g. BRD recommended_stack → API Gen input).
-        _direct_injected = False
+        # Strategy: Direct field match — upstream output_data key matches a
+        # downstream input_schema field name (e.g. both use "session_id").
+        # Prompt enrichment is no longer needed here because previous-step
+        # context is already embedded in _a2a_task_input via
+        # _build_a2a_context_input(), which is set on the text/input field
+        # during data_part construction above.
         if data_part and context.previous_results:
             for prev in context.previous_results:
                 if prev.output_data:
@@ -2546,43 +3060,6 @@ class ExecuteStepActivity(Activity):
                             and field_name in prev.output_data
                         ):
                             data_part[field_name] = prev.output_data[field_name]
-                            _direct_injected = True
-
-            # Strategy 2: enrich prompt/input field with upstream output when
-            # no direct field mapping occurred and upstream data exists.
-            if not _direct_injected:
-                _upstream_data: dict[str, Any] = {}
-                for prev in context.previous_results:
-                    if prev.output_data and prev.status == ExecutionStatus.SUCCESS:
-                        _upstream_data.update(prev.output_data)
-                if _upstream_data:
-                    # Find the prompt/input field in data_part and append
-                    _prompt_field = None
-                    for field_name in input_schema:
-                        if field_name.lower() in (
-                            "input",
-                            "prompt",
-                            "query",
-                            "text",
-                            "message",
-                        ):
-                            _prompt_field = field_name
-                            break
-                    if _prompt_field and _prompt_field in data_part:
-                        _upstream_json = json.dumps(
-                            _upstream_data, indent=2, default=str
-                        )
-                        data_part[_prompt_field] = (
-                            f"{data_part[_prompt_field]}\n\n"
-                            f"--- Upstream Step Output ---\n"
-                            f"{_upstream_json}"
-                        )
-                        logger.info(
-                            "[A2A] Enriched '%s' field with upstream output_data "
-                            "(%d chars)",
-                            _prompt_field,
-                            len(_upstream_json),
-                        )
 
         # ── Dispatch via A2ACaller (3-layer pattern) ──
         caller = A2ACaller(
@@ -2610,7 +3087,7 @@ class ExecuteStepActivity(Activity):
                 else:
                     result = await caller.send_message(
                         agent_base_url=agent_url,
-                        user_input=prompt,
+                        user_input=_a2a_task_input,
                         agent_card=registry_card,
                     )
             except A2ACallerError:

@@ -587,13 +587,8 @@ class LiteLLMTextVectorizer:
         try:
             resp.raise_for_status()
         except requests.HTTPError as exc:
-            response_body = ""
-            try:
-                response_body = resp.text
-            except Exception:
-                response_body = "<unavailable>"
             logger.debug(
-                "[LLM_CACHE] LiteLLM embeddings request failed status=%s model=%s body=%s",
+                "[LLM_CACHE] LiteLLM embeddings request failed status=%s",
                 resp.status_code,
             )
             raise exc
@@ -606,12 +601,10 @@ class LiteLLMTextVectorizer:
             if isinstance(emb, list):
                 vectors.append([float(v) for v in emb])
         if vectors:
-            preview_len = min(8, len(vectors[0]))
             logger.debug(
-                "[LLM_CACHE] LiteLLM embeddings success model=%s endpoint=%s vectors=%s dims=%s first_vector_preview=%s",
+                "[LLM_CACHE] LiteLLM embeddings success vectors=%s dims=%s",
                 len(vectors),
                 len(vectors[0]),
-                vectors[0][:preview_len],
             )
         return vectors
 
@@ -727,7 +720,7 @@ class LiteLLMSemanticReranker:
 
     def _post_chat_with_fallback(self, payload: dict[str, Any]) -> dict[str, Any]:
         last_error: Exception | None = None
-        for endpoint in self._chat_completions_endpoints():
+        for endpoint_idx, endpoint in enumerate(self._chat_completions_endpoints(), start=1):
             for attempt_idx, payload_variant in enumerate(self._payload_variants(payload), start=1):
                 resp = requests.post(
                     endpoint,
@@ -739,19 +732,16 @@ class LiteLLMSemanticReranker:
                     resp.raise_for_status()
                     if attempt_idx > 1:
                         logger.info(
-                            "[LLM_CACHE][semantic][rerank] fallback_payload_succeeded endpoint=%s attempt=%s",
+                            "[LLM_CACHE][semantic][rerank] fallback_payload_succeeded endpoint_index=%s attempt=%s",
+                            endpoint_idx,
                             attempt_idx,
                         )
                     return resp.json()
                 except requests.HTTPError as exc:
                     last_error = exc
-                    body_preview = ""
-                    try:
-                        body_preview = (resp.text or "")[:1000]
-                    except Exception:
-                        body_preview = "<unavailable>"
                     logger.warning(
-                        "[LLM_CACHE][semantic][rerank] chat_completion_http_error endpoint=%s attempt=%s status=%s body=%s",
+                        "[LLM_CACHE][semantic][rerank] chat_completion_http_error endpoint_index=%s attempt=%s status=%s",
+                        endpoint_idx,
                         attempt_idx,
                         resp.status_code,
                     )
@@ -858,6 +848,9 @@ class LiteLLMSemanticReranker:
                         "best_index and one key is_match. Use best_index=-1 and is_match=false when no candidate truly matches. "
                         "If the query or candidate contains numbers, treat those numbers as required intent constraints. "
                         "Do not suggest a candidate when numbers are different, missing, or added; treat that as different intent."
+                        "If the product name matches strictly, it should be considered a cache hit; otherwise, it should be a cache miss."
+                        "Don't consider two product same if name is not same, even if they are similar."
+                        "If user query is vague or incomplete then it should go in cache miss, dont't assume anything from yourside"
                     ),
                 },
                 {
@@ -1169,24 +1162,24 @@ class RedisLlmCacheService:
             return candidates[0]
         if not settings.semantic_rerank_model:
             logger.info(
-                "[LLM_CACHE][semantic][%s] rerank_skipped tenant=%s variant=%s reason=missing_model candidates=%s",
+                "[LLM_CACHE][semantic][%s] rerank_cache_miss tenant=%s variant=%s reason=missing_model candidates=%s",
                 payload_type,
                 tenant_id,
                 variant,
                 len(candidates),
             )
-            return candidates[0]
+            return None
 
         litellm_connection = self._resolve_tenant_litellm_connection(tenant_id)
         if litellm_connection is None:
             logger.info(
-                "[LLM_CACHE][semantic][%s] rerank_skipped tenant=%s variant=%s reason=missing_litellm_connection candidates=%s",
+                "[LLM_CACHE][semantic][%s] rerank_cache_miss tenant=%s variant=%s reason=missing_litellm_connection candidates=%s",
                 payload_type,
                 tenant_id,
                 variant,
                 len(candidates),
             )
-            return candidates[0]
+            return None
 
         proxy_url, api_key = litellm_connection
         rerank_limit = max(1, min(settings.semantic_rerank_top_k, len(candidates)))
@@ -1228,13 +1221,18 @@ class RedisLlmCacheService:
 
         try:
             picked_index = reranker.pick_best_index(prompt, rerank_texts)
-            model_response, decision = reranker.get_last_trace()
+            if picked_index == -1:
+                decision_status = "not_matching"
+            elif isinstance(picked_index, int):
+                decision_status = "matching"
+            else:
+                decision_status = "unknown"
             logger.info(
-                "[LLM_CACHE][semantic][%s] rerank_output tenant=%s variant=%s model_response=%s decision=%s decision_status=%s",
+                "[LLM_CACHE][semantic][%s] rerank_output tenant=%s variant=%s decision_status=%s",
                 payload_type,
                 tenant_id,
                 variant,
-                "not_matching" if decision == -1 else ("matching" if isinstance(decision, int) else "unknown"),
+                decision_status,
             )
             if picked_index == -1:
                 logger.info(
@@ -1252,15 +1250,15 @@ class RedisLlmCacheService:
                 return None
             if picked_index is None:
                 logger.info(
-                    "[LLM_CACHE][semantic][%s] rerank_fallback tenant=%s variant=%s reason=unparsed_response",
+                    "[LLM_CACHE][semantic][%s] rerank_cache_miss tenant=%s variant=%s reason=unparsed_response",
                     payload_type,
                     tenant_id,
                     variant,
                 )
-                return candidates[0]
+                return None
             picked = rerank_candidates[picked_index]
             logger.info(
-                "[LLM_CACHE][semantic][%s] rerank_selected tenant=%s variant=%s model=%s rerank_top_k=%s selected_index=%s selected_similarity=%.6f",
+                "[LLM_CACHE][semantic][%s] rerank_selected tenant=%s variant=%s model=%s rerank_top_k=%s selected_similarity=%.6f",
                 payload_type,
                 tenant_id,
                 variant,
@@ -1268,22 +1266,17 @@ class RedisLlmCacheService:
                 rerank_limit,
                 _distance_to_similarity(_extract_distance_from_row(picked)) or 0.0,
             )
-            logger.info(
-                "[LLM_CACHE][semantic][%s] matched_prompt=%s",
-                payload_type,
-                str(rerank_rows[picked_index].get("prompt") or ""),
-            )
             return picked
         except Exception as exc:
             logger.warning(
-                "[LLM_CACHE][semantic][%s] rerank_failed tenant=%s variant=%s model=%s error=%s",
+                "[LLM_CACHE][semantic][%s] rerank_cache_miss tenant=%s variant=%s model=%s reason=rerank_failed error=%s",
                 payload_type,
                 tenant_id,
                 variant,
                 settings.semantic_rerank_model,
                 exc,
             )
-            return candidates[0]
+            return None
 
     def _get_vectorizer_for_tenant(
         self,
