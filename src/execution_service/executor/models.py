@@ -169,10 +169,14 @@ class ResolvedAgent(BaseModel):
         None, description="Complete runtime configuration"
     )
 
-    # Marketplace metadata (carries contribution_id / auth_type for agents
-    # onboarded from the SynOps marketplace; used to resolve auth at runtime).
+    # Marketplace metadata (carries contribution_id for secret fetch when runtime
+    # auth has type but no inline credentials). Not used for auth type itself.
     marketplace_info: dict[str, Any] = Field(
-        default_factory=dict, description="Marketplace metadata"
+        default_factory=dict, description="Marketplace manifest (view/reference only)"
+    )
+    agent_metadata: dict[str, Any] = Field(
+        default_factory=dict,
+        description="Registry metadata (contribution_id reference for marketplace fetch)",
     )
 
     # Legacy fields for backward compatibility
@@ -229,6 +233,13 @@ class StepResult(BaseModel):
     agent_used: str | None = Field(None, description="Agent ID that executed this step")
     metadata: dict[str, Any] = Field(
         default_factory=dict, description="Additional result metadata"
+    )
+    verbose: dict[str, Any] | None = Field(
+        None,
+        description="Verbose response marker. When set, the full agent output is "
+        "stored externally (MinIO for stream-collect, or the agent's own store) "
+        "and should be fetched via verbose['url']. Mirrored into "
+        "metadata['verbose'] so it is promoted to a top-level SSE field.",
     )
     started_at: datetime | None = Field(None, description="When execution started")
     completed_at: datetime | None = Field(None, description="When execution completed")

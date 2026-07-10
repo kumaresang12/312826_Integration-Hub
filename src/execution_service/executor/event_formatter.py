@@ -373,6 +373,15 @@ def format_step_event_as_sse(event: StepEvent, tenant_id: str) -> str:
                 image_url = (event.result.metadata or {}).get("image_url")
                 if image_url:
                     lifecycle_event["image_url"] = image_url
+                # Additive verbose flag: when the full agent response is stored
+                # externally (MinIO stream-collect or agent self-upload), expose
+                # the marker + presigned URL so the UI fetches it on demand.
+                # Purely additive - no existing SSE field is changed.
+                verbose_info = (event.result.metadata or {}).get(
+                    "verbose"
+                ) or getattr(event.result, "verbose", None)
+                if verbose_info:
+                    lifecycle_event["verbose"] = verbose_info
 
             emit_control_team_event(lifecycle_event)
             return EventBuilder.format_as_sse(lifecycle_event)

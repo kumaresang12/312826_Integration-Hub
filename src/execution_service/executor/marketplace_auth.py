@@ -4,11 +4,14 @@ Marketplace Auth (Execution Service)
 Self-contained helper for resolving the authentication headers required to call a
 marketplace-registered agent during execution.
 
-When an agent was onboarded from the SynOps marketplace it carries a
-``contribution_id`` and an ``auth_type`` in its ``marketplace_info``. The agent's
-real credentials are NOT stored in the registry — they must be fetched fresh from
-the Marketplace ``fetchSecretDetails`` GraphQL API at execution time using the
-caller's bearer token (exchanged, on-behalf-of, for a marketplace-scoped token).
+When an agent was onboarded from the SynOps marketplace it may carry a
+``contribution_id`` in registry **metadata** (reference only). Auth **type**
+is read from ``runtime.http_config.auth``. When runtime auth has a type but no
+inline credentials, secrets are fetched from the Marketplace
+``fetchSecretDetails`` GraphQL API at execution time using the caller's bearer
+token (exchanged, on-behalf-of, for a marketplace-scoped token).
+
+``marketplace_info`` is not used for execution — it is view/reference only.
 
 This module is intentionally standalone and duplicates the small amount of
 Keycloak token-exchange plumbing it needs so the execution service does not depend
@@ -33,6 +36,9 @@ logger = logging.getLogger(__name__)
 
 # Marketplace GraphQL API used to resolve agent secrets for authenticated calls.
 MARKETPLACE_API_URL: str = os.getenv("MARKETPLACE_API_URL", "")
+MARKETPLACE_API_TIMEOUT: float = float(
+    os.getenv("MARKETPLACE_API_TIMEOUT", "30")
+)
 
 # Audience used when exchanging the caller token for a marketplace-scoped token.
 MARKETPLACE_TOKEN_EXCHANGE_AUDIENCE: str = os.getenv(
@@ -72,19 +78,64 @@ _cache_lock = asyncio.Lock()
 
 
 def map_auth_type(auth_type: str) -> str:
-    """Map a marketplace authType to a runtime auth-type identifier."""
+    """Normalize marketplace authType for runtime classification.
+
+    Keeps ``oauth`` / ``oauth2`` as declared in the marketplace template.
+    Align with ``manifest_transformer._map_auth_type`` in integration-hub.
+    """
     normalized = (auth_type or "").strip().lower()
-    mapping = {
-        "oauth": "jwt",
-        "oauth2": "jwt",
+    aliases = {
         "bearertoken": "jwt",
         "bearer_token": "jwt",
         "bearer": "jwt",
-        "jwt": "jwt",
         "apikey": "api_key",
-        "api_key": "api_key",
     }
-    return mapping.get(normalized, normalized or "none")
+    return aliases.get(normalized, normalized or "none")
+
+
+def requires_marketplace_credentials(auth_type: str) -> bool:
+    """Return True when execution must fetch credentials from Marketplace secrets."""
+    return map_auth_type(auth_type) not in ("", "none")
+
+
+def get_contribution_id_from_metadata(agent_metadata: dict[str, Any] | None) -> str:
+    """Read contribution_id from registry metadata (reference only, not marketplace_info)."""
+    meta = agent_metadata or {}
+    return str(
+        meta.get("contribution_id") or meta.get("contributionId") or ""
+    ).strip()
+
+
+def has_inline_auth_credentials(auth_config: dict[str, Any] | None) -> bool:
+    """Return True when runtime auth already carries usable credentials."""
+    if not auth_config:
+        return False
+
+    auth_type = map_auth_type(str(auth_config.get("type", "")))
+    if auth_type == "none":
+        return False
+
+    if auth_config.get("token") or auth_config.get("api_key"):
+        return True
+
+    if auth_type in ("jwt", "oauth", "oauth2"):
+        return bool(
+            auth_config.get("token_endpoint")
+            and auth_config.get("client_id")
+            and auth_config.get("client_secret")
+        )
+
+    if auth_type == "username_password":
+        return bool(
+            auth_config.get("token_url")
+            and auth_config.get("username")
+            and auth_config.get("password")
+        )
+
+    if auth_type == "api_key":
+        return bool(auth_config.get("token") or auth_config.get("api_key"))
+
+    return False
 
 
 def _exchange_token(subject_token: str, audience: str) -> str:
@@ -168,16 +219,36 @@ async def fetch_secret_details(
         f'"{contribution_id}") {{ success message data }} }}'
     )
 
-    async with httpx.AsyncClient(timeout=15.0) as client:
-        response = await client.post(
-            MARKETPLACE_API_URL,
-            headers={
-                "Content-Type": "application/json",
-                "Authorization": f"Bearer {access_token}",
-            },
-            json={"query": query},
-        )
-    response.raise_for_status()
+    async with httpx.AsyncClient(timeout=MARKETPLACE_API_TIMEOUT) as client:
+        try:
+            response = await client.post(
+                MARKETPLACE_API_URL,
+                headers={
+                    "Content-Type": "application/json",
+                    "Authorization": f"Bearer {access_token}",
+                },
+                json={"query": query},
+            )
+        except httpx.TimeoutException as exc:
+            raise ValueError(
+                f"Marketplace fetchSecretDetails timed out after "
+                f"{MARKETPLACE_API_TIMEOUT}s for contribution_id={contribution_id}. "
+                "Check MARKETPLACE_API_URL connectivity or increase "
+                "MARKETPLACE_API_TIMEOUT."
+            ) from exc
+        except httpx.RequestError as exc:
+            raise ValueError(
+                f"Marketplace fetchSecretDetails request failed for "
+                f"contribution_id={contribution_id}: {exc}"
+            ) from exc
+
+    try:
+        response.raise_for_status()
+    except httpx.HTTPStatusError as exc:
+        raise ValueError(
+            f"Marketplace fetchSecretDetails failed with status "
+            f"{exc.response.status_code}: {exc.response.text[:500]}"
+        ) from exc
 
     body = response.json()
     if body.get("errors"):
@@ -319,21 +390,61 @@ async def _get_cached_token(
         return token
 
 
-async def resolve_marketplace_auth_headers(
-    marketplace_info: dict[str, Any], subject_token: str
+def _headers_from_static_token(auth_config: dict[str, Any]) -> dict[str, str]:
+    token = str(auth_config["token"])
+    header_name = auth_config.get("header_name", "Authorization")
+    if map_auth_type(str(auth_config.get("type", ""))) == "api_key":
+        return {header_name: token}
+    prefix = auth_config.get("prefix", "Bearer")
+    header_value = f"{prefix} {token}" if prefix else token
+    return {header_name: header_value}
+
+
+def _get_auth_provider():
+    try:
+        from .agent_auth_provider import get_auth_provider
+    except ImportError:
+        from execution_service.executor.agent_auth_provider import get_auth_provider
+    return get_auth_provider()
+
+
+async def _resolve_inline_auth_headers(auth_config: dict[str, Any]) -> dict[str, str]:
+    if auth_config.get("token"):
+        return _headers_from_static_token(auth_config)
+    provider = _get_auth_provider()
+    return await provider.resolve_auth_headers(auth_config)
+
+
+async def resolve_agent_auth_headers(
+    runtime: dict[str, Any] | None,
+    agent_metadata: dict[str, Any] | None,
+    subject_token: str,
 ) -> dict[str, str]:
-    """Resolve the auth headers to apply to an outbound marketplace-agent call.
+    """Resolve auth headers for an agent call from registry runtime config.
 
-    Returns an empty dict when the agent is not a marketplace agent or has no
-    auth requirement. Raises on any failure so the step can fail with a clear
-    authentication error.
+    Decision order:
+      1. Read ``auth.type`` from ``runtime.http_config.auth``.
+      2. If auth type is ``none`` / empty → no auth headers.
+      3. If runtime auth includes inline credentials → use them directly
+         (no Marketplace secret fetch).
+      4. If auth type is set but credentials are missing and
+         ``metadata.contribution_id`` is present → fetch from Marketplace
+         ``fetchSecretDetails`` using the caller OBO token.
+      5. Otherwise (legacy non-marketplace agents) → attempt inline provider
+         resolution only; return empty if credentials are unavailable.
     """
-    marketplace_info = marketplace_info or {}
-    contribution_id = marketplace_info.get("contribution_id", "")
-    auth_type = marketplace_info.get("auth_type", "")
+    http_config = (runtime or {}).get("http_config") or {}
+    auth_cfg = http_config.get("auth") or {}
+    auth_type = str(auth_cfg.get("type", "") or "")
 
-    # Not a marketplace agent, or no auth required.
-    if not contribution_id or map_auth_type(auth_type) == "none":
+    if not requires_marketplace_credentials(auth_type):
+        return {}
+
+    if has_inline_auth_credentials(auth_cfg):
+        return await _resolve_inline_auth_headers(auth_cfg)
+
+    contribution_id = get_contribution_id_from_metadata(agent_metadata)
+    if not contribution_id:
         return {}
 
     if not subject_token:
@@ -345,6 +456,25 @@ async def resolve_marketplace_auth_headers(
     token = await _get_cached_token(auth_type, contribution_id, subject_token)
 
     if map_auth_type(auth_type) == "api_key":
-        # API keys are sent verbatim (no Bearer prefix).
         return {"Authorization": token}
     return {"Authorization": f"Bearer {token}"}
+
+
+async def resolve_marketplace_auth_headers(
+    marketplace_info: dict[str, Any], subject_token: str
+) -> dict[str, str]:
+    """Deprecated: use ``resolve_agent_auth_headers`` with runtime + metadata."""
+    auth_type = (
+        marketplace_info.get("auth_type")
+        or marketplace_info.get("authType")
+        or ""
+    )
+    runtime = {"http_config": {"auth": {"type": auth_type}}}
+    metadata = {
+        "contribution_id": (
+            marketplace_info.get("contribution_id")
+            or marketplace_info.get("contributionId")
+            or ""
+        )
+    }
+    return await resolve_agent_auth_headers(runtime, metadata, subject_token)

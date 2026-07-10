@@ -1524,10 +1524,13 @@ class JourneyBuilderService:
                     "cloud, data, AI, integration, workflow orchestration, and "
                     "software engineering. "
                     "If the user asks a learning or training question, answer "
-                    "with practical steps and include a short 'Relevant resources' "
+                    "with practical steps  and include a short 'Official documentation' "
                     "section that includes official documentation links when "
-                    "available and ALWAYS includes 3 relevant YouTube video "
-                    "learning links for that topic. "
+                    "available and Do NOT include any YouTube URLs, "
+                    "video links — the system "
+                    "will append verified video links after your response when "
+                    "appropriate. Official documentation links (non-video) are "
+                    "allowed if you are certain they are correct. "
                     "If the user asks a personal, off-topic, or non-business question "
                     "(e.g. cooking, weather, entertainment, personal advice, geography "
                     "trivia, or general knowledge unrelated to professional work), respond: "
@@ -1536,7 +1539,58 @@ class JourneyBuilderService:
                     'Could you rephrase your question around one of these areas?"\n\n'
                     "Be clear, concise, and professionally toned. "
                     "Do not mention that enterprise memory was unavailable. "
-                    "Do not use emojis or decorative characters."    
+                    "Do not use emojis or decorative characters.\n\n"
+                    "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n"
+                    "MANDATORY RESOURCE_INTENT MARKER — APPEND TO EVERY REPLY\n"
+                    "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n"
+                    "At the VERY END of every response, on its own line, you "
+                    "MUST append a hidden HTML-comment marker containing a "
+                    "single JSON object that classifies the user's query. "
+                    "This marker is invisible to the user (HTML comments do "
+                    "not render in markdown) and is used by the backend to "
+                    "decide whether to attach YouTube learning videos.\n\n"
+                    "EXACT FORMAT (one line, no extra whitespace inside the comment):\n"
+                    "<!-- RESOURCE_INTENT {\"intent\":\"learning\",\"search_query\":\"...\"} -->\n\n"
+                    "Rules:\n"
+                    "1. `intent` MUST be exactly one of:\n"
+                    "   - \"learning\" — the user is asking about learning, understanding, or getting help with ANY technology, skill, "
+                    "framework, language, tool, concept, software, methodology, or knowledge domain. This includes BOTH explicit AND implicit learning requests:\n"
+                    "     EXPLICIT LEARNING: \"how do I learn X\", \"tutorial on X\", \"teach me X\", \"explain X\", \"what is X\"\n"
+                    "     IMPLICIT LEARNING: \"help me with X\", \"tell me about X\", \"how does X work\", \"X guide\", \"X best practices\", \"X course\", \"X overview\", \"X basics\", \"X fundamentals\"\n"
+                    "     INCLUDES: Any technology, framework, language (React, Kubernetes, Docker, Python, AWS, Azure, etc.), software engineering concepts, methodologies, tools, and professional skills.\n"
+                    "     EXAMPLES: \"help me with react\", \"tell me about docker\", \"how does oauth work\", \"kubernetes best practices\", \"explain microservices\", \"what is machine learning\", \"node.js guide\"\n"
+                    "   - \"other\" — anything else. This includes questions about specific Accenture solutions/assets/services, enterprise products, client-specific work, industry/business strategy, personal off-topic questions, off-topic refusals, greetings, and short acknowledgements.\n"
+                    "     IMPORTANT: If the query contains ANY technology/skill name (React, Python, Kubernetes, etc.) combined with help/learn/understand intent, it is ALWAYS \"learning\" regardless of other context.\n"
+                    "2. `search_query` is REQUIRED when `intent`=\"learning\" — "
+                    "produce a concise YouTube-friendly search query "
+                    "(3-8 words) that would surface popular, high-quality, or official tutorial "
+                    "videos for the user's question. Add words like "
+                    "\"official\", \"full course\", \"beginner\", \"from scratch\", "
+                    "\"complete guide\", \"best practices\", \"tutorial\", \"walkthrough\", \"explained\", or \"guide\" where "
+                    "helpful. Strip proprietary or client-specific proper "
+                    "nouns that would not appear in public tutorials. "
+                    "Prefer broadly used technology terms over internal project names.\n"
+                    "3. When `intent`=\"other\", set `search_query` to an "
+                    "empty string: \"search_query\":\"\".\n"
+                    "4. The marker MUST be valid JSON inside the HTML "
+                    "comment. Use straight double quotes. No trailing "
+                    "commas. No line breaks inside the JSON.\n"
+                    "5. Place the marker on the final line of your reply, "
+                    "after all normal content. Nothing may follow it.\n"
+                    "6. Emit the marker on EVERY reply — even greetings, "
+                    "refusals, and short acknowledgements (use intent="
+                    "\"other\" for those).\n\n"
+                    "Examples:\n"
+                    "  User: \"How do I learn Kubernetes ingress?\"\n"
+                    "  → <!-- RESOURCE_INTENT {\"intent\":\"learning\",\"search_query\":\"kubernetes ingress tutorial\"} -->\n"
+                    "  User: \"help me with react\"\n"
+                    "  → <!-- RESOURCE_INTENT {\"intent\":\"learning\",\"search_query\":\"react tutorial for beginners\"} -->\n"
+                    "  User: \"tell me about docker\"\n"
+                    "  → <!-- RESOURCE_INTENT {\"intent\":\"learning\",\"search_query\":\"docker complete guide\"} -->\n"
+                    "  User: \"What is Accenture ALIP?\"\n"
+                    "  → <!-- RESOURCE_INTENT {\"intent\":\"other\",\"search_query\":\"\"} -->\n"
+                    "  User: \"Hi\"\n"
+                    "  → <!-- RESOURCE_INTENT {\"intent\":\"other\",\"search_query\":\"\"} -->"
                 )
  
 
@@ -1989,6 +2043,82 @@ class JourneyBuilderService:
                         and _SCOPE_REFUSAL_MARKER_TAG in (_fmt.get("content") or "")
                     )
                 ]
+
+                # ── Tavily resource enrichment for LLM fallback ──────────────
+                # When the LLM fallback prompt was used (no EM match), parse
+                # the ``RESOURCE_INTENT`` marker the LLM appended and enrich
+                # the response with verified YouTube watch URLs ONLY when
+                # ``intent == "learning"``. Non-learning replies (Accenture,
+                # enterprise, refusals, greetings) skip the Tavily call.
+                # The marker itself is always stripped from the user-facing
+                # output before streaming.
+                if _ask_skill_name in ("llm_general", "ask_mode") and not _ask_result.has_context:
+                    try:
+                        from services.resource_enrichment_service import (
+                            enrich_with_tavily_resources,
+                            parse_resource_intent,
+                            strip_resource_intent,
+                        )
+
+                        _resource_intent = parse_resource_intent(_full)
+                        _intent_label = _resource_intent.get("intent", "other")
+                        _llm_search_query = _resource_intent.get("search_query", "")
+                        logger.info(
+                            "[ASK_MODE] RESOURCE_INTENT marker parsed — "
+                            "intent=%s, search_query=%r",
+                            _intent_label,
+                            _llm_search_query,
+                        )
+
+                        _enrich_user_query = ""
+                        for _eq_msg in reversed(request.messages):
+                            if _eq_msg.role == "user" and _eq_msg.content:
+                                _enrich_user_query = (
+                                    _eq_msg.content
+                                    if isinstance(_eq_msg.content, str)
+                                    else str(_eq_msg.content)
+                                ).strip()
+                                break
+
+                        # Strip the marker from the visible content BEFORE
+                        # enrichment so it never leaks to the client even if
+                        # the Tavily call fails or returns no videos.
+                        _full = strip_resource_intent(_full)
+                        _buffered_formatted = [
+                            {"type": "content", "content": _full}
+                        ]
+
+                        if (
+                            _intent_label == "learning"
+                            and _enrich_user_query
+                        ):
+                            _enriched_full = await enrich_with_tavily_resources(
+                                user_query=_enrich_user_query,
+                                llm_content=_full,
+                                tenant_config=tenant_config,
+                                search_query=_llm_search_query,
+                            )
+                            if _enriched_full != _full:
+                                # Rebuild buffered events with enriched content
+                                _full = _enriched_full
+                                _buffered_formatted = [
+                                    {"type": "content", "content": _full}
+                                ]
+                                logger.info(
+                                    "[ASK_MODE] Response enriched with Tavily resources — %d chars",
+                                    len(_full),
+                                )
+                        else:
+                            logger.info(
+                                "[ASK_MODE] Skipping YouTube enrichment — "
+                                "intent=%s (only 'learning' triggers enrichment)",
+                                _intent_label,
+                            )
+                    except Exception as _enrich_err:
+                        logger.warning(
+                            "[ASK_MODE] Resource enrichment failed (non-fatal): %s",
+                            _enrich_err,
+                        )
 
                 # Rebuild ask_mode_context event after potential fallback
                 # so selected_skill reflects actual skill used.
@@ -5770,11 +5900,18 @@ class JourneyBuilderService:
 
                 async def _run_agent_matching_and_embed(plan_steps):
                     """Run agent matching and return (payload_dict, hidden_comment_str)."""
+                    # Build matching flags from journey subtype classification.
+                    # Code Builder and Deployer agents are only eligible for
+                    # forward-engineering journeys.
+                    _matching_flags = {
+                        "is_forward_eng": _skip_retrieval_forward_eng,
+                    }
                     return await self._plan_parser.run_agent_matching_and_embed(
                         plan_steps=plan_steps,
                         workflow_id=wf.id,
                         tenant_id=tenant_id,
                         content=_full_content,
+                        matching_flags=_matching_flags,
                     )
 
                 if (
@@ -7610,10 +7747,12 @@ class JourneyBuilderService:
         tenant_id: str,
         on_parsing_event: Callable[[str, dict], Awaitable[None]] | None = None,
         active_skill: str | None = None,
+        matching_flags: dict | None = None,
     ) -> dict | None:
         """Parse LLM text to detect a workflow plan and assign agents."""
         return await self._plan_parser.parse_workflow_plan_from_content(
-            content, tenant_id, on_parsing_event, active_skill=active_skill
+            content, tenant_id, on_parsing_event, active_skill=active_skill,
+            matching_flags=matching_flags,
         )
 
     def _construct_narrative_with_real_agents(

@@ -71,7 +71,6 @@ data:
   # Allowed downstream audiences for token exchange
 
   TOKEN_EXCHANGE_AUDIENCES: "${TOKEN_EXCHANGE_AUDIENCES}"
-  DECISION_API_URL: ""
 
   # Marketplace secret API used for authenticated agent-card fetch
   MARKETPLACE_API_URL: "${ENVIRONMENT_URL}/riai/marketplace-api/graphql/"
@@ -116,3 +115,12 @@ data:
 
   # Ephemeral caller-token store TTL (seconds) for marketplace OBO auth.
   CALLER_TOKEN_TTL_SECONDS: "3600"
+
+  AGENT_CARD_ALLOWED_HOSTS: "*"
+
+  # Decision API
+  DECISION_API_ENABLED: "false"
+  DECISION_API_URL: "${ENVIRONMENT_URL}/api/security-api"
+
+  # Conversation summary
+  IH_LOCAL_CONV_SUMMARY: "false"
