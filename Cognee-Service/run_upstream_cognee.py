@@ -1474,6 +1474,26 @@ def _mount_code_wrapper_endpoints(app: Any) -> None:
             flush=True,
         )
 
+    # Per-document delete: remove one file's vectors + graph nodes/edges from a
+    # dataset via Cognee-native delete_data (soft). Independent mount so a failure
+    # here doesn't disable the other wrappers.
+    try:
+        from upstream_ext.data_delete_router import router as _data_delete_router
+    except Exception as exc:  # noqa: BLE001
+        print(
+            "[run_upstream_cognee] WARNING: could not mount data-delete wrapper "
+            f"endpoints ({type(exc).__name__}: {exc}). /api/v1/data/delete will "
+            "be unavailable; EM per-file delete falls back to whole-dataset only.",
+            flush=True,
+        )
+    else:
+        app.include_router(_data_delete_router)
+        print(
+            "[run_upstream_cognee] mounted data-delete wrapper at "
+            "/api/v1/data/delete (per-document vector + graph delete via delete_data)",
+            flush=True,
+        )
+
 
 def _apply_docling_document_loader_patch() -> None:
     """Route *document* formats through Docling; leave everything else on

@@ -260,11 +260,16 @@ class CogneeBackend(MemoryBackend):
         except ValueError:
             return {"status": "ok", "raw": resp.text[:240]}
 
-    async def cognify(self, dataset_name: str) -> dict[str, Any]:
+    async def cognify(self, dataset_name: str, *, incremental: bool = True) -> dict[str, Any]:
+        body: dict[str, Any] = {settings.dataset_field: [dataset_name]}
+        # Cognee processes only new/changed documents when incremental_loading is
+        # on (its own default), skipping files already marked COMPLETED for this
+        # dataset+pipeline. Sent explicitly so the flag is caller-controlled.
+        body["incremental_loading"] = incremental
         resp = await self._request(
             "POST",
             settings.upstream_cognify_path,
-            json_body={settings.dataset_field: [dataset_name]},
+            json_body=body,
             timeout=None,
         )
         if resp.status_code >= 400:
@@ -282,6 +287,7 @@ class CogneeBackend(MemoryBackend):
         default_store_type: str = "vector_graph",
         ontology: tuple[bytes, str | None] | None = None,
         custom_prompt: str | None = None,
+        incremental: bool = True,
     ) -> dict[str, Any]:
         """Build the graph with per-document routing via the upstream wrapper.
 
@@ -290,6 +296,9 @@ class CogneeBackend(MemoryBackend):
         pipeline (no graph extraction) for ``vector`` documents and the full
         pipeline for ``vector_graph`` documents. If the wrapper is missing on an
         older upstream (404), transparently fall back to the plain cognify.
+
+        ``incremental`` (default True) is forwarded as ``incremental_loading`` so
+        upstream Cognee reprocesses only new/changed documents.
         """
         import base64
 
@@ -297,6 +306,7 @@ class CogneeBackend(MemoryBackend):
             "dataset_name": dataset_name,
             "store_types": store_types or {},
             "default_store_type": default_store_type,
+            "incremental_loading": incremental,
         }
         if custom_prompt:
             body["custom_prompt"] = custom_prompt
@@ -314,7 +324,7 @@ class CogneeBackend(MemoryBackend):
                 "upstream %s missing (404) — falling back to plain cognify for %s",
                 settings.upstream_cognify_routed_path, dataset_name,
             )
-            return await self.cognify(dataset_name)
+            return await self.cognify(dataset_name, incremental=incremental)
         if resp.status_code >= 400:
             raise BackendError(resp.status_code, resp.text)
         try:
@@ -552,6 +562,35 @@ class CogneeBackend(MemoryBackend):
         if resp.status_code >= 400:
             raise BackendError(resp.status_code, resp.text)
         return True
+
+    async def delete_file(self, dataset_name: str, filename: str) -> dict[str, Any]:
+        """Delete ONE document's vectors + graph from a dataset (Cognee-native).
+
+        Forwards to the upstream ``/api/v1/data/delete`` wrapper, which resolves
+        the filename to its cognee ``data_id`` and calls ``delete_data(mode="soft")``
+        so the document's chunks + owned/orphaned entities and edges are removed
+        while shared entities are preserved. Returns the wrapper's JSON
+        (``{status, dataset, filename, data_id, mode}``). If the wrapper is
+        missing on an older upstream (404), returns ``{"status": "unsupported"}``.
+        """
+        resp = await self._request(
+            "POST",
+            settings.upstream_delete_data_path,
+            json_body={"dataset_name": dataset_name, "filename": filename, "mode": "soft"},
+            timeout=None,
+        )
+        if resp.status_code == 404:
+            logger.info(
+                "upstream %s missing (404) — per-file delete unsupported for %s",
+                settings.upstream_delete_data_path, dataset_name,
+            )
+            return {"status": "unsupported", "dataset": dataset_name, "filename": filename}
+        if resp.status_code >= 400:
+            raise BackendError(resp.status_code, resp.text)
+        try:
+            return resp.json()
+        except ValueError:
+            return {"status": "deleted", "dataset": dataset_name, "filename": filename}
 
     async def get_graph_html(self, dataset_name: str) -> str:
         dataset_id = await self._resolve_dataset_id(dataset_name)

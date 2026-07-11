@@ -61,6 +61,16 @@ class MemoryBackend(abc.ABC):
     async def delete_dataset(self, dataset_name: str) -> bool:
         """Idempotent. Return False if the dataset didn't exist."""
 
+    async def delete_file(self, dataset_name: str, filename: str) -> dict[str, Any]:
+        """Delete ONE document's vectors + graph from a dataset.
+
+        Backends that support per-document deletion (Cognee-native ``delete_data``)
+        remove the file's chunks + owned/orphaned entities/edges while preserving
+        shared entities. Backends without this capability return
+        ``{"status": "unsupported"}``.
+        """
+        return {"status": "unsupported", "dataset": dataset_name, "filename": filename}
+
     # ── Data plane ───────────────────────────────────────────────────
     @abc.abstractmethod
     async def add_files(
@@ -96,8 +106,12 @@ class MemoryBackend(abc.ABC):
 
     # ── Graph-build plane ────────────────────────────────────────────
     @abc.abstractmethod
-    async def cognify(self, dataset_name: str) -> dict[str, Any]:
-        """Long-running. Build / refresh the knowledge graph."""
+    async def cognify(self, dataset_name: str, *, incremental: bool = True) -> dict[str, Any]:
+        """Long-running. Build / refresh the knowledge graph.
+
+        ``incremental`` (default True) reprocesses only new/changed documents
+        (Cognee-native ``incremental_loading``); already-built files are skipped.
+        """
 
     async def cognify_routed(
         self,
@@ -107,6 +121,7 @@ class MemoryBackend(abc.ABC):
         default_store_type: str = "vector_graph",
         ontology: tuple[bytes, str | None] | None = None,
         custom_prompt: str | None = None,
+        incremental: bool = True,
     ) -> dict[str, Any]:
         """Document structure-aware cognify.
 
@@ -115,7 +130,7 @@ class MemoryBackend(abc.ABC):
         documents run the full pipeline (optionally ontology-guided). Backends
         without routing support fall back to the plain :meth:`cognify`.
         """
-        return await self.cognify(dataset_name)
+        return await self.cognify(dataset_name, incremental=incremental)
 
     async def sample_dataset_texts(
         self, dataset_name: str, k: int

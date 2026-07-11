@@ -539,26 +539,34 @@ async def run_collection_scan(
 # ── Cognify with policy flow ──────────────────────────────────────────
 
 async def cognify_with_policy_flow(collection_name: str, rec: dict[str, Any]) -> dict[str, Any]:
-    """Full cognify when EM_POLICY_SCAN_ENABLED: wipe temp → final store → real cognify.
+    """Full cognify when EM_POLICY_SCAN_ENABLED: (optionally wipe) -> final store -> real cognify.
 
     Steps:
-      1. Delete the upstream dataset (wipes temp vectors/graph from policy scan)
-      2. Move files draft → final store (em-store-final)
-      3. Re-add files from final store to upstream
-      4. Cognify (build real vectors/graph)
+      1. INCREMENTAL (default, EM_COGNIFY_INCREMENTAL=true): keep the upstream
+         dataset — surviving files retain their vectors/graph and only
+         new/changed files are (re)built by the common incremental cognify.
+         LEGACY (EM_COGNIFY_INCREMENTAL=false): delete the whole upstream dataset
+         first (wipes temp vectors/graph from the policy scan) and rebuild every
+         file from scratch.
+      2. Move files draft -> final store (em-store-final)
+      3. Re-add files from final store to upstream (Cognee dedups by content hash)
+      4. Cognify via the COMMON incremental cognify (shared with the direct path)
       5. Finalize metadata (draft_uri -> NULL, pipeline_status = 'promoted')
       6. Delete draft MinIO objects (only after the build + metadata are committed,
          so a mid-flight failure never strands data in draft-only)
     """
     tenant_id = rec.get("tenant_id") or settings.default_tenant_id
 
-    # 1. Wipe temp upstream dataset built during policy scan
-    try:
-        deleted = await get_upstream().delete_dataset(collection_name)
-        if deleted:
-            logger.info("cognify %s: deleted temp upstream dataset", collection_name)
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("cognify %s: delete_dataset failed (continuing): %s", collection_name, exc)
+    # 1. Wipe temp upstream dataset built during policy scan (LEGACY only).
+    #    Skipped in incremental mode so cognee's per-document state is preserved:
+    #    surviving files keep their vectors/graph, only added files get built.
+    if not settings.cognify_incremental:
+        try:
+            deleted = await get_upstream().delete_dataset(collection_name)
+            if deleted:
+                logger.info("cognify %s: deleted temp upstream dataset (legacy rebuild)", collection_name)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("cognify %s: delete_dataset failed (continuing): %s", collection_name, exc)
 
     # 2 + 3. Move drafts to final store, delete draft objects
     registered = await em_store.list_files(collection_name)
@@ -591,54 +599,30 @@ async def cognify_with_policy_flow(collection_name: str, rec: dict[str, Any]) ->
         except UpstreamError as exc:
             raise PolicyEngineError(f"cognify upstream re-add failed: {exc.detail}") from exc
 
-    # 5. Cognify (real build)
-    # Use the routed path so the collection's ontology template and per-file
-    # store_type decisions are honoured — same logic as _run_cognify() in
-    # collections.py, but called here to avoid a circular import.
-    ontology: tuple[bytes, str | None] | None = None
-    store_types: dict[str, str] = {}
-    default_store_type = settings.store_routing_default
-    try:
-        tpl = await em_store.get_ontology_template(collection_name)
-        if tpl is not None:
-            ontology = (tpl[0], tpl[2])  # (bytes, format_hint)
-        prof = await em_store.get_collection_profile(collection_name)
-        if prof and prof.get("default_store_type"):
-            default_store_type = prof["default_store_type"]
-        if settings.store_routing_enabled:
-            store_types = await em_store.get_file_store_types(collection_name) or {}
-    except Exception as exc:  # noqa: BLE001 — routing/ontology is best-effort
-        logger.warning(
-            "cognify_with_policy_flow %s: profile/routing load failed: %s",
-            collection_name, exc,
-        )
+    # 4. Cognify via the COMMON incremental cognify.
+    # Delegates to _run_cognify() — the SAME function the direct (non-policy)
+    # cognify endpoint uses — so store-type routing, ontology forwarding, and
+    # incremental_loading behave identically on both paths. Imported at call
+    # time to avoid a module-level circular import (collections imports
+    # policy_pipeline inside its endpoint).
+    from .routers.collections import _run_cognify
 
-    if ontology is not None or store_types:
-        # Routed cognify: passes ontology + per-file store_type map to upstream.
-        # Empty store_types map is fine — router falls back to default_store_type
-        # (vector_graph), so the ontology is still forwarded to all graph docs.
-        result = await get_upstream().cognify_routed(
-            collection_name,
-            store_types,
-            default_store_type=em_store.normalize_store_type(default_store_type),
-            ontology=ontology,
-        )
-        logger.info(
-            "cognify_with_policy_flow %s: routed cognify ontology=%s store_types=%d",
-            collection_name, ontology is not None, len(store_types),
-        )
-    else:
-        result = await get_upstream().cognify(collection_name)
+    result = await _run_cognify(collection_name, incremental=settings.cognify_incremental)
+    logger.info(
+        "cognify_with_policy_flow %s: common cognify done (incremental=%s)",
+        collection_name, settings.cognify_incremental,
+    )
 
-    # 6. Finalize metadata (draft_uri -> NULL, final_uri set, pipeline_status='promoted')
+    # 5. Finalize metadata (draft_uri -> NULL, final_uri set, pipeline_status='promoted')
     for fn, final_uri, ch in finalize_rows:
         await em_store.finalize_file_to_final_store(
             collection_name, fn, final_uri=final_uri, content_hash=ch,
         )
 
-    # 7. Only now (final build + metadata committed) delete the draft objects so a
-    #    mid-flight failure never strands data in draft-only. Temp vectors/graph from
-    #    the policy-scan dataset were already wiped in step 1 (delete_dataset).
+    # 6. Only now (final build + metadata committed) delete the draft objects so a
+    #    mid-flight failure never strands data in draft-only. In legacy mode the
+    #    temp policy-scan vectors/graph were wiped in step 1; in incremental mode
+    #    they are reused as-is (surviving files skipped by content-hash dedup).
     await draft_store.delete_drafts(draft_uris)
     logger.info(
         "cognify %s: promoted %d file(s) to final store, drafts removed",

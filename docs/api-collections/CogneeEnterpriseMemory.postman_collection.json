@@ -372,6 +372,19 @@
             },
             "description": "Override a single file's store_type (vector | vector_graph). Applied on next cognify."
           }
+        },
+        {
+          "name": "Delete file (vectors + graph)",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/v1/collections/{{collection_id}}/files/report.pdf",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "collections", "{{collection_id}}", "files", "report.pdf"]
+            },
+            "description": "Delete ONE file. Removes its chunks + owned/orphaned entities and edges from BOTH the vector store and the graph via Cognee-native delete_data (soft); shared entities are kept. Also drops the local em_files row. No re-cognify needed. Returns { id, collection, filename, deleted, local_rows_removed, upstream }. Requires the upstream /api/v1/data/delete wrapper."
+          }
         }
       ]
     },

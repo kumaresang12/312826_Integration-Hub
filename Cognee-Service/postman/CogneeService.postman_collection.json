@@ -1,0 +1,359 @@
+{
+  "info": {
+    "name": "Cognee Service (Proxy + Upstream)",
+    "_postman_id": "cognee-svc-001-collection",
+    "description": "All HTTP endpoints across the Cognee stack:\n\n1. **Proxy app** (this repo's `app/`, default port 8090) — the stable `/api/v1/*` surface IH/EM call. No auth by default (enable via COGNEE_AUTH_ENABLED + COGNEE_AUTH_TOKEN).\n2. **Upstream_ext wrappers** (mounted on the upstream cognee server by `run_upstream_cognee.py`, port 8091) — code graph, chunk dedup, routed cognify, dataset sampling, per-document delete. ALL require a Bearer JWT.\n3. **Native cognee endpoints** (port 8091) — auth, add, cognify, search, datasets, visualize, delete dataset, improve.\n\nSet the collection variables first. For the upstream (8091) requests, run **Upstream Auth > Login** once — it stores `{{jwt}}` automatically (registers the service account first if login 400s).",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "proxyUrl",        "value": "http://localhost:8090", "type": "string" },
+    { "key": "upstreamUrl",     "value": "http://localhost:8091", "type": "string" },
+    { "key": "datasetName",     "value": "demo_dataset",          "type": "string" },
+    { "key": "datasetId",       "value": "",                       "type": "string" },
+    { "key": "jwt",             "value": "",                       "type": "string" },
+    { "key": "upstreamEmail",   "value": "cognee_service@cognee.example.com", "type": "string" },
+    { "key": "upstreamPassword","value": "cognee_service_password_change_me",  "type": "string" }
+  ],
+  "item": [
+    {
+      "name": "Proxy (:8090)",
+      "description": "The stable internal contract exposed by this repo's FastAPI proxy. Forwards to upstream cognee, holding the JWT itself. No auth by default.",
+      "item": [
+        {
+          "name": "GET /health",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": { "raw": "{{proxyUrl}}/health", "host": ["{{proxyUrl}}"], "path": ["health"] },
+            "description": "Liveness probe. Does NOT probe upstream. Returns { status, service, version }."
+          }
+        },
+        {
+          "name": "GET /api/v1/datasets — List datasets",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": { "raw": "{{proxyUrl}}/api/v1/datasets", "host": ["{{proxyUrl}}"], "path": ["api","v1","datasets"] },
+            "description": "List datasets known to upstream cognee. Returns a list of { id, name } dicts. Handy to confirm the staging surface before a search."
+          }
+        },
+        {
+          "name": "POST /api/v1/add — Upload files",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                { "key": "data", "type": "file", "src": [], "description": "One or more files (PDF/MD/TXT/DOCX/CSV/audio/video…). Repeat the 'data' key for multiple files." }
+              ]
+            },
+            "url": {
+              "raw": "{{proxyUrl}}/api/v1/add?datasetName={{datasetName}}",
+              "host": ["{{proxyUrl}}"],
+              "path": ["api","v1","add"],
+              "query": [ { "key": "datasetName", "value": "{{datasetName}}", "description": "Target dataset (opaque; created lazily upstream)." } ]
+            },
+            "description": "Upload file(s) into a dataset (forwarded to upstream /add). Max size via COGNEE_MAX_UPLOAD_MB (default 50). Returns AddResponse { dataset, files_ingested, detail }."
+          }
+        },
+        {
+          "name": "POST /api/v1/cognify — Build graph",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"dataset_name\": \"{{datasetName}}\"\n}" },
+            "url": { "raw": "{{proxyUrl}}/api/v1/cognify", "host": ["{{proxyUrl}}"], "path": ["api","v1","cognify"] },
+            "description": "Run cognee's ingestion pipeline (chunk → embed → extract entities → build graph). Idempotent + incremental (cognee reprocesses only new/changed docs). Returns CognifyResponse { dataset, status, detail }."
+          }
+        },
+        {
+          "name": "POST /api/v1/search — Query",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"dataset_name\": \"{{datasetName}}\",\n  \"query\": \"What is this dataset about?\",\n  \"query_type\": \"GRAPH_COMPLETION\",\n  \"top_k\": 10\n}" },
+            "url": { "raw": "{{proxyUrl}}/api/v1/search", "host": ["{{proxyUrl}}"], "path": ["api","v1","search"] },
+            "description": "Search a cognified dataset. query_type: GRAPH_COMPLETION (LLM answer over graph) | RAG_COMPLETION | CHUNKS | SUMMARIES | CODE, etc. top_k 1..100. Returns SearchResponse { dataset, query, chunks:[{text, score, metadata}] }."
+          }
+        },
+        {
+          "name": "GET /api/v1/graph — Graph HTML",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{proxyUrl}}/api/v1/graph?dataset_name={{datasetName}}",
+              "host": ["{{proxyUrl}}"],
+              "path": ["api","v1","graph"],
+              "query": [ { "key": "dataset_name", "value": "{{datasetName}}" } ]
+            },
+            "description": "Self-contained interactive HTML graph (d3) for a dataset. Proxy resolves name → UUID. 404 if unknown, 502 on upstream render failure."
+          }
+        }
+      ]
+    },
+    {
+      "name": "Upstream Auth (:8091)",
+      "description": "Obtain a Bearer JWT for the upstream cognee server. All upstream_ext + native cognee requests below need this. Run Login once — it saves {{jwt}}.",
+      "item": [
+        {
+          "name": "POST /api/v1/auth/register — Register service account",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"email\": \"{{upstreamEmail}}\",\n  \"password\": \"{{upstreamPassword}}\",\n  \"is_active\": true,\n  \"is_superuser\": false,\n  \"is_verified\": true\n}" },
+            "url": { "raw": "{{upstreamUrl}}/api/v1/auth/register", "host": ["{{upstreamUrl}}"], "path": ["api","v1","auth","register"] },
+            "description": "Register the service account (fastapi-users). 400 if it already exists — that's fine, just log in."
+          }
+        },
+        {
+          "name": "POST /api/v1/auth/login — Get JWT (saves {{jwt}})",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "  const j = pm.response.json();",
+                  "  const tok = j.access_token || j.token;",
+                  "  if (tok) { pm.collectionVariables.set('jwt', tok); console.log('saved jwt'); }",
+                  "} else {",
+                  "  console.log('login failed', pm.response.code, '— run Register first, then Login again');",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/x-www-form-urlencoded" }],
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                { "key": "username", "value": "{{upstreamEmail}}" },
+                { "key": "password", "value": "{{upstreamPassword}}" }
+              ]
+            },
+            "url": { "raw": "{{upstreamUrl}}/api/v1/auth/login", "host": ["{{upstreamUrl}}"], "path": ["api","v1","auth","login"] },
+            "description": "OAuth2 password login (fastapi-users). On 200 the test script stores access_token into {{jwt}} for all upstream requests."
+          }
+        }
+      ]
+    },
+    {
+      "name": "Upstream Wrappers (:8091, JWT)",
+      "description": "Custom endpoints mounted by run_upstream_cognee.py (upstream_ext/*). All require Bearer {{jwt}}.",
+      "item": [
+        {
+          "name": "POST /api/v1/cognify/routed — Routed cognify (vector vs vector+graph)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{jwt}}" }
+            ],
+            "body": { "mode": "raw", "raw": "{\n  \"dataset_name\": \"{{datasetName}}\",\n  \"store_types\": {\n    \"report.pdf\": \"vector_graph\",\n    \"employees.csv\": \"vector\"\n  },\n  \"default_store_type\": \"vector_graph\",\n  \"ontology_b64\": null,\n  \"ontology_format\": null,\n  \"custom_prompt\": null,\n  \"incremental_loading\": true\n}" },
+            "url": { "raw": "{{upstreamUrl}}/api/v1/cognify/routed", "host": ["{{upstreamUrl}}"], "path": ["api","v1","cognify","routed"] },
+            "description": "Per-document routing: `vector` docs are embedded only (no graph), `vector_graph` docs run the full pipeline (optionally ontology-guided via ontology_b64 + ontology_format). incremental_loading=true reprocesses only new/changed docs. Returns { documents, vector, vector_graph, ontology_applied, graph_run, vector_run }."
+          }
+        },
+        {
+          "name": "POST /api/v1/data/delete — Delete one document (vectors + graph)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{jwt}}" }
+            ],
+            "body": { "mode": "raw", "raw": "{\n  \"dataset_name\": \"{{datasetName}}\",\n  \"filename\": \"report.pdf\",\n  \"mode\": \"soft\"\n}" },
+            "url": { "raw": "{{upstreamUrl}}/api/v1/data/delete", "host": ["{{upstreamUrl}}"], "path": ["api","v1","data","delete"] },
+            "description": "Delete ONE document's chunks + owned/orphaned entities and edges via Cognee-native delete_data (soft). Shared entities preserved. Filename matching is robust to loaders that rename files (audio→transcript, video, Docling) by also checking original_data_location / original_extension / external_metadata. Returns { status: deleted|not_found, dataset, filename, data_id, mode }."
+          }
+        },
+        {
+          "name": "POST /api/v1/datasets/sample_text — Sample document text",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{jwt}}" }
+            ],
+            "body": { "mode": "raw", "raw": "{\n  \"dataset_name\": \"{{datasetName}}\",\n  \"k\": 10,\n  \"max_bytes\": 1048576\n}" },
+            "url": { "raw": "{{upstreamUrl}}/api/v1/datasets/sample_text", "host": ["{{upstreamUrl}}"], "path": ["api","v1","datasets","sample_text"] },
+            "description": "Return raw bytes for a random sample of the dataset's documents (base64). EM uses this for dataset-level store routing (classify a subset → one store_type for the whole dataset). Returns { total, sampled, documents:[{name, content_b64}] }."
+          }
+        },
+        {
+          "name": "POST /api/v1/chunks/duplicates — Near-duplicate chunk clusters",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{jwt}}" }
+            ],
+            "body": { "mode": "raw", "raw": "{\n  \"dataset_name\": \"{{datasetName}}\",\n  \"threshold\": 0.92,\n  \"min_chars\": 0,\n  \"limit\": 2000,\n  \"snippet_chars\": 200\n}" },
+            "url": { "raw": "{{upstreamUrl}}/api/v1/chunks/duplicates", "host": ["{{upstreamUrl}}"], "path": ["api","v1","chunks","duplicates"] },
+            "description": "Server-side semantic near-duplicate detection: embeds DocumentChunks, clusters by cosine >= threshold, returns clusters only (no vectors). O(n²), capped at `limit`. Returns { count, compared, dim, model, clusters:[{max_score, members:[{id, file_path, chunk_index, text}]}] }."
+          }
+        },
+        {
+          "name": "POST /api/v1/code/datapoints — Ingest code graph nodes/edges",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{jwt}}" }
+            ],
+            "body": { "mode": "raw", "raw": "{\n  \"dataset_name\": \"{{datasetName}}\",\n  \"repo_url\": \"https://github.com/org/repo\",\n  \"nodes\": [\n    { \"id\": \"00000000-0000-0000-0000-000000000001\", \"type\": \"CodeFile\", \"fields\": { \"path\": \"src/app.py\" } }\n  ],\n  \"edges\": [\n    { \"source_id\": \"00000000-0000-0000-0000-000000000001\", \"target_id\": \"00000000-0000-0000-0000-000000000002\", \"relationship\": \"imports\", \"properties\": {} }\n  ],\n  \"run_summaries\": false,\n  \"write_batch_size\": 500\n}" },
+            "url": { "raw": "{{upstreamUrl}}/api/v1/code/datapoints", "host": ["{{upstreamUrl}}"], "path": ["api","v1","code","datapoints"] },
+            "description": "Rebuild typed structural-code DataPoints from JSON nodes/edges + persist via the SDK (EM stays SDK-free). Node types: Repository, CodeFile, CodePart, FunctionDefinition, ClassDefinition, ImportStatement, TestSymbol, ApiRoute, ConfigKey. Set run_summaries=true to also build CodeSummary. Returns { written_nodes, written_edges, summaries, skipped_unknown_types }."
+          }
+        },
+        {
+          "name": "POST /api/v1/code/impact — Impact analysis",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{jwt}}" }
+            ],
+            "body": { "mode": "raw", "raw": "{\n  \"dataset_name\": \"{{datasetName}}\",\n  \"target\": { \"file\": \"src/auth/login.py\", \"symbol\": \"verify_password\", \"description\": null },\n  \"depth\": 3,\n  \"max_nodes\": 50\n}" },
+            "url": { "raw": "{{upstreamUrl}}/api/v1/code/impact", "host": ["{{upstreamUrl}}"], "path": ["api","v1","code","impact"] },
+            "description": "Reverse-edge traversal over the code graph — 'who depends on this symbol/file?'. Set at least one of target.file / symbol / description. depth 1..8, max_nodes 5..200. Returns { seeds, impacted_files, subgraph:{nodes,edges} }. 400 empty target, 404 no graph."
+          }
+        },
+        {
+          "name": "POST /api/v1/code/fix-plan — Fix plan",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{jwt}}" }
+            ],
+            "body": { "mode": "raw", "raw": "{\n  \"dataset_name\": \"{{datasetName}}\",\n  \"intent\": \"Change verify_password to take a hashed password and update every caller.\",\n  \"target\": null,\n  \"depth\": 3,\n  \"max_nodes\": 50\n}" },
+            "url": { "raw": "{{upstreamUrl}}/api/v1/code/fix-plan", "host": ["{{upstreamUrl}}"], "path": ["api","v1","code","fix-plan"] },
+            "description": "Graph-evidenced fix plan: impact traversal + ONE LLM call. target optional (omit → seed from intent via CodeSummary vector search, so /code/datapoints must have run with run_summaries=true). Returns { seeds, plan:{summary,steps,risks,test_strategy}, subgraph }."
+          }
+        }
+      ]
+    },
+    {
+      "name": "Native Cognee (:8091, JWT)",
+      "description": "Core cognee endpoints the proxy forwards. Call them directly here for debugging. All require Bearer {{jwt}}. NOTE: the proxy on :8090 is the intended surface for IH/EM — these are the raw upstream routes.",
+      "item": [
+        {
+          "name": "GET /api/v1/datasets — List (native)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "  const arr = pm.response.json();",
+                  "  const d = Array.isArray(arr) ? arr.find(x => x.name === pm.collectionVariables.get('datasetName')) : null;",
+                  "  if (d && d.id) { pm.collectionVariables.set('datasetId', d.id); console.log('saved datasetId', d.id); }",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{jwt}}" }],
+            "url": { "raw": "{{upstreamUrl}}/api/v1/datasets", "host": ["{{upstreamUrl}}"], "path": ["api","v1","datasets"] },
+            "description": "List datasets. The test script saves the id matching {{datasetName}} into {{datasetId}} (used by Visualize + Delete dataset)."
+          }
+        },
+        {
+          "name": "POST /api/v1/add — Upload (native)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Authorization", "value": "Bearer {{jwt}}" }],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                { "key": "data", "type": "file", "src": [] }
+              ]
+            },
+            "url": {
+              "raw": "{{upstreamUrl}}/api/v1/add?datasetName={{datasetName}}",
+              "host": ["{{upstreamUrl}}"],
+              "path": ["api","v1","add"],
+              "query": [ { "key": "datasetName", "value": "{{datasetName}}" } ]
+            },
+            "description": "Native cognee upload. Multipart field 'data'; dataset via 'datasetName' query. Returns PipelineRunInfo (includes created Data ids in payload)."
+          }
+        },
+        {
+          "name": "POST /api/v1/cognify — Build graph (native)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{jwt}}" }
+            ],
+            "body": { "mode": "raw", "raw": "{\n  \"datasets\": [\"{{datasetName}}\"],\n  \"run_in_background\": false\n}" },
+            "url": { "raw": "{{upstreamUrl}}/api/v1/cognify", "host": ["{{upstreamUrl}}"], "path": ["api","v1","cognify"] },
+            "description": "Native cognee cognify. Body accepts datasets[], run_in_background, graph_model, custom_prompt, chunk_size, chunks_per_batch, data_per_batch. (incremental_loading defaults true internally; not exposed in the HTTP payload — extra fields are ignored.)"
+          }
+        },
+        {
+          "name": "POST /api/v1/search — Query (native)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{jwt}}" }
+            ],
+            "body": { "mode": "raw", "raw": "{\n  \"search_type\": \"GRAPH_COMPLETION\",\n  \"query\": \"What is this dataset about?\",\n  \"datasets\": [\"{{datasetName}}\"],\n  \"top_k\": 10\n}" },
+            "url": { "raw": "{{upstreamUrl}}/api/v1/search", "host": ["{{upstreamUrl}}"], "path": ["api","v1","search"] },
+            "description": "Native cognee search. search_type: GRAPH_COMPLETION | RAG_COMPLETION | CHUNKS | INSIGHTS | SUMMARIES | CODE | FEELING_LUCKY, etc. The proxy on :8090 normalises the request/response shape; this is the raw form."
+          }
+        },
+        {
+          "name": "POST /api/v1/improve — Re-index / improve",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{jwt}}" }
+            ],
+            "body": { "mode": "raw", "raw": "{\n  \"datasets\": [\"{{datasetName}}\"]\n}" },
+            "url": { "raw": "{{upstreamUrl}}/api/v1/improve", "host": ["{{upstreamUrl}}"], "path": ["api","v1","improve"] },
+            "description": "Re-index / refresh data points for a dataset (EM runs this after cognify when EM_RUN_IMPROVE_AFTER_COGNIFY=true)."
+          }
+        },
+        {
+          "name": "GET /api/v1/visualize — Graph HTML (native)",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{jwt}}" }],
+            "url": {
+              "raw": "{{upstreamUrl}}/api/v1/visualize?dataset_id={{datasetId}}",
+              "host": ["{{upstreamUrl}}"],
+              "path": ["api","v1","visualize"],
+              "query": [ { "key": "dataset_id", "value": "{{datasetId}}", "description": "UUID — run 'List (native)' first to populate {{datasetId}}." } ]
+            },
+            "description": "Native graph visualization (HTML). Requires the dataset UUID (not name). Run the native List request first to auto-fill {{datasetId}}."
+          }
+        },
+        {
+          "name": "DELETE /api/v1/datasets/{dataset_id} — Delete whole dataset",
+          "request": {
+            "method": "DELETE",
+            "header": [{ "key": "Authorization", "value": "Bearer {{jwt}}" }],
+            "url": {
+              "raw": "{{upstreamUrl}}/api/v1/datasets/{{datasetId}}",
+              "host": ["{{upstreamUrl}}"],
+              "path": ["api","v1","datasets","{{datasetId}}"]
+            },
+            "description": "Delete an ENTIRE dataset (files, chunks, graph) by UUID. For a SINGLE document use the wrapper POST /api/v1/data/delete instead. Run the native List request first to populate {{datasetId}}."
+          }
+        }
+      ]
+    }
+  ]
+}

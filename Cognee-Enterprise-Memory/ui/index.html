@@ -1203,6 +1203,18 @@
     }
     .files-table th { color: var(--muted); font-weight: 600; font-size: 11px; text-transform: uppercase; letter-spacing: .3px; }
     .files-table td.fname { color: var(--text); word-break: break-all; }
+    .files-table td.file-actions { text-align: right; white-space: nowrap; }
+    .file-del-btn {
+      background: transparent; color: var(--danger);
+      border: 1px solid var(--border); border-radius: 6px;
+      font-size: 11px; padding: 3px 9px; cursor: pointer;
+      transition: background .15s, border-color .15s;
+    }
+    .file-del-btn:hover:not(:disabled) {
+      background: rgba(248, 113, 113, 0.12);
+      border-color: var(--danger);
+    }
+    .file-del-btn:disabled { opacity: .55; cursor: default; }
     .files-empty { color: var(--muted); font-size: 12px; padding: 10px 0; }
     #filters .toggle-row {
       display: flex; gap: 12px; flex-wrap: wrap;
@@ -3441,10 +3453,13 @@ function renderFilesPanel(data) {
       <td>${storeTypeCell(f)}</td>
       <td>${fmtSize(f.size_bytes)}</td>
       <td>${escapeHtml((f.uploaded_at || "").replace("T", " ").replace("+00:00", " UTC"))}</td>
+      <td class="file-actions">
+        <button class="file-del-btn" data-file="${escapeAttr(f.filename || "")}" title="Delete this file (removes its vectors + graph)">🗑 Delete</button>
+      </td>
     </tr>`).join("");
   listEl.innerHTML = `
     <table class="files-table">
-      <thead><tr><th>File</th><th>App</th><th>Store</th><th>Size</th><th>Uploaded</th></tr></thead>
+      <thead><tr><th>File</th><th>App</th><th>Store</th><th>Size</th><th>Uploaded</th><th></th></tr></thead>
       <tbody>${rows}</tbody>
     </table>`;
   // Wire per-file store-type overrides (PATCH then refresh from server).
@@ -3461,6 +3476,39 @@ function renderFilesPanel(data) {
         if (currentCollection) loadFiles(currentCollection.id);
       } catch (e) {
         setStoreRoutingStatus(`Override failed: ${e.message || e}`, "err");
+      }
+    });
+  });
+  // Wire per-file delete (Cognee-native: removes vectors + graph for this file).
+  listEl.querySelectorAll("button.file-del-btn").forEach(btn => {
+    btn.addEventListener("click", async () => {
+      const filename = btn.getAttribute("data-file");
+      if (!filename) return;
+      if (!confirm(
+        `Delete "${filename}"?\n\n` +
+        "This removes the file's vectors AND its graph nodes/edges from the " +
+        "knowledge graph (entities shared with other files are kept). " +
+        "This cannot be undone."
+      )) return;
+      const original = btn.textContent;
+      btn.disabled = true;
+      btn.textContent = "Deleting…";
+      try {
+        const res = await api(
+          `/api/v1/collections/${encodeURIComponent(currentCollection.id)}/files/${encodeURIComponent(filename)}`,
+          { method: "DELETE" }
+        );
+        const up = (res && res.upstream && res.upstream.status) || "ok";
+        setStoreRoutingStatus(
+          `Deleted "${filename}" (vectors + graph, upstream: ${up}).`, "ok"
+        );
+        toast(`Deleted ${filename}`, "success");
+        if (currentCollection) loadFiles(currentCollection.id);
+      } catch (e) {
+        btn.disabled = false;
+        btn.textContent = original;
+        setStoreRoutingStatus(`Delete failed: ${e.message || e}`, "err");
+        toast(`Delete failed: ${e.message || e}`, "error");
       }
     });
   });

@@ -740,8 +740,14 @@ async def list_collection_files(
     }
 
 
-async def _run_cognify(name: str) -> dict[str, Any]:
+async def _run_cognify(name: str, *, incremental: bool | None = None) -> dict[str, Any]:
     """Build the graph for a dataset, routing per document when enabled.
+
+    This is the SINGLE common cognify entry point used by BOTH the direct
+    cognify endpoint and the policy-scan flow (``cognify_with_policy_flow``).
+    Incremental cognification (Cognee-native state sync) is applied uniformly:
+    ``incremental=True`` tells upstream to reprocess only new/changed documents,
+    so surviving files keep their vectors/graph and only added files are built.
 
     When store routing is on, each document is cognified to its recorded
     ``store_type`` (``vector`` -> embed only; ``vector_graph`` -> embed + graph),
@@ -751,13 +757,16 @@ async def _run_cognify(name: str) -> dict[str, Any]:
     """
     from ..config import settings as _s
 
+    if incremental is None:
+        incremental = _s.cognify_incremental
+
     if not _s.store_routing_enabled:
-        return await get_upstream().cognify(name)
+        return await get_upstream().cognify(name, incremental=incremental)
 
     # Dataset granularity: decide ONE store_type for the whole dataset by
     # sampling + majority vote (see _run_cognify_dataset), instead of per file.
     if _s.store_routing_granularity == "dataset":
-        return await _run_cognify_dataset(name)
+        return await _run_cognify_dataset(name, incremental=incremental)
 
     try:
         store_types = await store.get_file_store_types(name)
@@ -766,7 +775,7 @@ async def _run_cognify(name: str) -> dict[str, Any]:
         store_types = {}
 
     if not store_types:
-        return await get_upstream().cognify(name)
+        return await get_upstream().cognify(name, incremental=incremental)
 
     ontology: tuple[bytes, str | None] | None = None
     default_store_type = _s.store_routing_default
@@ -785,10 +794,11 @@ async def _run_cognify(name: str) -> dict[str, Any]:
         store_types,
         default_store_type=store.normalize_store_type(default_store_type),
         ontology=ontology,
+        incremental=incremental,
     )
 
 
-async def _run_cognify_dataset(name: str) -> dict[str, Any]:
+async def _run_cognify_dataset(name: str, *, incremental: bool | None = None) -> dict[str, Any]:
     """Dataset-level routing: sample, majority-vote ONE store_type, apply to all.
 
     Pulls a random SAMPLE of the dataset's documents from upstream, classifies
@@ -799,6 +809,9 @@ async def _run_cognify_dataset(name: str) -> dict[str, Any]:
     """
     from ..config import settings as _s
     from ..ingest import classify_document
+
+    if incremental is None:
+        incremental = _s.cognify_incremental
 
     try:
         files = await store.get_file_store_types(name)
@@ -932,6 +945,7 @@ async def _run_cognify_dataset(name: str) -> dict[str, Any]:
     uniform = {fn: decision for fn in files}
     result = await get_upstream().cognify_routed(
         name, uniform, default_store_type=decision, ontology=ontology,
+        incremental=incremental,
     )
     if isinstance(result, dict):
         result = {
@@ -1049,6 +1063,74 @@ async def override_store_type(
         "filename": payload.filename,
         "store_type": payload.store_type,
         "updated": updated,
+    }
+
+
+@router.delete("/collections/{collection_id}/files/{filename:path}")
+async def delete_collection_file(
+    collection_id: str,
+    filename: str,
+) -> dict[str, Any]:
+    """Delete a single uploaded file from a collection.
+
+    Removes the document's footprint from BOTH the vector store and the graph
+    using Cognee-native ``delete_data`` (soft) — the file's chunks + its
+    owned/orphaned entities and edges are removed while entities shared with
+    other documents are preserved. Also drops the local ``em_files`` bookkeeping
+    row and any draft object still staged for this file.
+
+    Idempotent: if the file is unknown locally AND upstream, returns 404;
+    otherwise reports what was removed. The knowledge graph stays consistent —
+    no re-cognify is required for the deletion to take effect.
+    """
+    rec = await _require_by_id(collection_id)
+    name = rec["name"]
+
+    # Snapshot the local row (for draft cleanup) before we drop it.
+    known = await store.list_files(name)
+    file_row = next((f for f in known if f.get("filename") == filename), None)
+
+    # 1. Remove from upstream (vectors + graph) via Cognee-native delete.
+    upstream_result: dict[str, Any] = {}
+    try:
+        upstream_result = await get_upstream().delete_file(name, filename)
+    except UpstreamError as exc:
+        raise HTTPException(status_code=exc.status, detail=exc.detail) from exc
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(
+            status_code=502, detail=f"upstream delete failed: {exc}"
+        ) from exc
+
+    # 2. Drop the local bookkeeping row.
+    removed_rows = await store.delete_file(name, filename)
+
+    # 3. Best-effort: remove any staged draft object for this file.
+    draft_uri = (file_row or {}).get("draft_uri")
+    if draft_uri:
+        try:
+            from .. import draft_store
+            await draft_store.delete_drafts([draft_uri])
+        except Exception as dexc:  # noqa: BLE001 — draft cleanup must not fail the delete
+            logger.warning("draft cleanup failed for %s/%s: %s", name, filename, dexc)
+
+    upstream_status = upstream_result.get("status") if isinstance(upstream_result, dict) else None
+    if removed_rows == 0 and upstream_status in ("not_found", "unsupported", None):
+        raise HTTPException(
+            status_code=404,
+            detail=f"file {filename!r} not found in collection {collection_id!r}",
+        )
+
+    logger.info(
+        "[FILE-DELETE] collection=%s file=%r rows=%d upstream=%s",
+        name, filename, removed_rows, upstream_status,
+    )
+    return {
+        "id": collection_id,
+        "collection": name,
+        "filename": filename,
+        "deleted": True,
+        "local_rows_removed": removed_rows,
+        "upstream": upstream_result,
     }
 
 

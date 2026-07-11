@@ -93,12 +93,24 @@ class Settings:
     upstream_cognify_path: str = os.getenv("COGNEE_UPSTREAM_COGNIFY_PATH", "/api/v1/cognify")
     upstream_improve_path: str = os.getenv("COGNEE_UPSTREAM_IMPROVE_PATH", "/api/v1/improve")
     run_improve_after_cognify: bool = os.getenv("EM_RUN_IMPROVE_AFTER_COGNIFY", "true").lower() == "true"
+    # Incremental cognification (Cognee-native state sync). When true (default),
+    # EM tells upstream Cognee to process ONLY new/changed documents on every
+    # cognify (``incremental_loading=True``) and the policy-scan flow SKIPS the
+    # whole-dataset wipe+rebuild — surviving files keep their vectors/graph, only
+    # newly added files are built. Set false to restore the legacy behaviour
+    # (policy flow wipes the upstream dataset and rebuilds every file each time).
+    cognify_incremental: bool = os.getenv("EM_COGNIFY_INCREMENTAL", "true").lower() == "true"
     upstream_datasets_path: str = os.getenv("COGNEE_UPSTREAM_DATASETS_PATH", "/api/v1/datasets")
     upstream_visualize_path: str = os.getenv("COGNEE_UPSTREAM_VISUALIZE_PATH", "/api/v1/visualize")
     # Native cognee retrieval endpoint (knowledge/document search).
     upstream_search_path: str = os.getenv("COGNEE_UPSTREAM_SEARCH_PATH", "/api/v1/search")
     upstream_delete_dataset_path: str = os.getenv(
         "COGNEE_UPSTREAM_DELETE_DATASET_PATH", "/api/v1/datasets/{dataset_id}"
+    )
+    # Per-document delete wrapper (upstream_ext/data_delete_router.py): removes
+    # one file's vectors + graph nodes/edges via Cognee-native delete_data (soft).
+    upstream_delete_data_path: str = os.getenv(
+        "COGNEE_UPSTREAM_DELETE_DATA_PATH", "/api/v1/data/delete"
     )
     upstream_login_path: str = os.getenv("COGNEE_UPSTREAM_AUTH_LOGIN_PATH", "/api/v1/auth/login")
     upstream_register_path: str = os.getenv("COGNEE_UPSTREAM_AUTH_REGISTER_PATH", "/api/v1/auth/register")

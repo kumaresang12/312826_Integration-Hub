@@ -643,6 +643,20 @@ async def set_file_store_type(
         return 0
 
 
+async def delete_file(collection_name: str, filename: str) -> int:
+    """Delete a single file's bookkeeping row from em_files. Returns rows hit."""
+    pool = _get_pool()
+    async with pool.acquire() as conn:
+        res = await conn.execute(
+            f"DELETE FROM {_FILES_TABLE} WHERE collection_name = $1 AND filename = $2",
+            collection_name, filename,
+        )
+    try:
+        return int(res.split()[-1])
+    except (ValueError, IndexError):
+        return 0
+
+
 async def set_all_store_types(collection_name: str, store_type: str) -> int:
     """Stamp EVERY file in a collection with one store_type. Returns rows hit.
 
