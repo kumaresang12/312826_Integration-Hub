@@ -13,6 +13,25 @@
     },
     "context_sources": [
       {
+        "name": "genwizard",
+        "enabled": true,
+        "askMode": true,
+        "eventSource": "GENWIZARD",
+        "priority": 1,
+        "enterprise_memory": {
+          "base_url": "${GENWIZ_SEARCH_URL}",
+          "tenant_id": "emtenant1",
+          "classification_context": "${GENWIZ_INDEX}",
+          "genwiz_retrieval": true,
+          "genwiz_auth_token_url": "${GENWIZ_AUTH_URL}",
+          "genwiz_auth_username_env_var": "GENWIZ_USERNAME",
+          "genwiz_auth_password_env_var": "GENWIZ_PASSWORD",
+          "similarity_percentage": 0,
+          "chunk_limit": 5,
+          "timeout": 30
+        }
+      },
+      {
         "name": "method1",
         "enabled": true,
         "priority": 1,
