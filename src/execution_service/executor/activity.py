@@ -2551,11 +2551,22 @@ class ExecuteStepActivity(Activity):
             return text, data
 
         # Try artifacts first
+        artifact_data_parts: list[dict[str, Any]] = []
         for artifact in result.get("artifacts") or []:
             parts = artifact.get("parts") or []
             t, d = _extract_parts(parts)
             display_output += t
             output_data.update(d)
+            if d:
+                artifact_data_parts.append(d)
+        # Preserve each artifact's data dict separately so multi-candidate
+        # agents (e.g. UMP Refine, which returns one InsightContent per
+        # artifact) are not collapsed by the flat ``output_data.update`` merge
+        # above. Additive and backward-compatible: the flat output_data is
+        # unchanged, and ``candidates`` is only added when >1 data-bearing
+        # artifact is present, so single-artifact/legacy agents see no change.
+        if len(artifact_data_parts) > 1:
+            output_data["candidates"] = artifact_data_parts
 
         # Try messages array if no artifact output
         if not display_output and not output_data:
