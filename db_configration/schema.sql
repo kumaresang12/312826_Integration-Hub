@@ -14,6 +14,7 @@ CREATE TABLE IF NOT EXISTS ih_tenant_configs (
     litellm_proxy_url VARCHAR(500) NOT NULL,      -- LiteLLM proxy endpoint
     litellm_api_key VARCHAR(255) NOT NULL,        -- API key for auth
     mcp_server_urls TEXT NOT NULL,                -- Comma-separated MCP URLs
+    mcp_allowed_tools TEXT,                        -- JSON array of allowed MCP tool names (NULL = no restriction)
     enable_fallback_agent BOOLEAN DEFAULT true,   -- Enable fallback agent for unmatched steps
     fallback_agent_id VARCHAR(100),
     
@@ -41,6 +42,7 @@ COMMENT ON COLUMN ih_tenant_configs.tenant_id IS 'Unique identifier for the tena
 COMMENT ON COLUMN ih_tenant_configs.litellm_proxy_url IS 'Base URL of the LiteLLM proxy server';
 COMMENT ON COLUMN ih_tenant_configs.litellm_api_key IS 'API key for authenticating with LiteLLM proxy';
 COMMENT ON COLUMN ih_tenant_configs.mcp_server_urls IS 'JSON array of MCP server URLs (e.g., ["http://mcp1:8080", "http://mcp2:8080"])';
+COMMENT ON COLUMN ih_tenant_configs.mcp_allowed_tools IS 'JSON array of allowed MCP tool names; NULL or empty means no tool-level restriction';
 COMMENT ON COLUMN ih_tenant_configs.enable_fallback_agent IS 'Whether to enable automatic fallback to universal agent when matching fails';
 COMMENT ON COLUMN ih_tenant_configs.fallback_agent_id IS 'Specific agent ID to use as fallback when enable_fallback_agent is true';
 COMMENT ON COLUMN ih_tenant_configs.enable_secondary_agents IS 'Whether to include secondary agent options in workflow match results';
