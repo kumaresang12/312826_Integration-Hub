@@ -547,8 +547,19 @@ async def upload_files(
 
     if _s.policy_engine_enabled and _s.draft_store_enabled:
         from ..policy_pipeline import store_drafts_only
+        from ..draft_store import DraftStoreError
 
-        draft_meta = await store_drafts_only(name, rec, payload)
+        try:
+            draft_meta = await store_drafts_only(name, rec, payload)
+        except DraftStoreError as dexc:
+            # Loud, actionable failure instead of silently recording files with a
+            # NULL draft_uri that can never be policy-scanned (alerts would then
+            # silently disappear). 503 = draft store is a required dependency.
+            logger.error("upload aborted for %s: %s", name, dexc)
+            raise HTTPException(
+                status_code=503,
+                detail={"error": "draft store unavailable", "message": str(dexc)},
+            ) from dexc
         # Assign a stable per-document handle (docset_id) at upload time so alerts
         # raised during Policy Scan (before cognify) already carry it. record_files
         # preserves an existing docset_id on re-upload, so it stays stable.

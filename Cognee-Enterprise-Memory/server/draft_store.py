@@ -11,6 +11,17 @@ from .config import settings
 
 logger = logging.getLogger(__name__)
 
+
+class DraftStoreError(RuntimeError):
+    """Raised when the draft store is enabled but a write/connection fails.
+
+    Surfaced to the upload caller so a failed draft is a LOUD, actionable error
+    — never a silently-recorded file with a NULL draft_uri that can never be
+    policy-scanned (which would make the collection's PII/vector alerts silently
+    disappear).
+    """
+
+
 StoreKind = Literal["draft", "final"]
 
 _fs: Any = None
@@ -71,7 +82,12 @@ async def _get_fs() -> Any | None:
                 settings.final_minio_bucket,
             )
         except Exception as exc:  # noqa: BLE001
-            logger.warning("object store unavailable: %s — scanning in-memory only", exc)
+            logger.error(
+                "draft object store UNAVAILABLE (endpoint=%s): %s — uploads that "
+                "require a draft will now FAIL loudly instead of silently "
+                "recording unscannable files",
+                settings.draft_minio_endpoint, exc,
+            )
             _fs = None
     return _fs
 
@@ -99,7 +115,7 @@ async def put_object(
         await asyncio.to_thread(_write)
         return _uri_for_path(path), ch
     except Exception as exc:  # noqa: BLE001
-        logger.warning("%s write failed for %s: %s", kind, filename, exc)
+        logger.error("%s store write FAILED for %s: %s", kind, filename, exc)
         return None, ch
 
 

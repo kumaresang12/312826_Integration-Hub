@@ -165,9 +165,17 @@ async def store_drafts_only(
     rec: dict[str, Any],
     files: list[tuple[str, bytes, str | None]],
 ) -> dict[str, dict[str, Any]]:
-    """Upload path: write raw bytes to draft store only — no scan, no upstream."""
+    """Upload path: write raw bytes to draft store only — no scan, no upstream.
+
+    Fails LOUDLY when the draft store is enabled but a write does not land: the
+    draft is the ONLY copy the policy scan can later read, so silently recording
+    a file with a NULL draft_uri would leave it permanently unscannable and make
+    the collection's PII/vector alerts silently disappear. Raise DraftStoreError
+    so the upload returns an error the caller can surface.
+    """
     tenant_id = rec.get("tenant_id") or settings.default_tenant_id
     draft_meta: dict[str, dict[str, Any]] = {}
+    failed: list[str] = []
     for filename, content, _ctype in files:
         base = filename or "upload.bin"
         draft_uri, content_hash = await draft_store.put_draft(
@@ -175,10 +183,14 @@ async def store_drafts_only(
         )
         preview, extraction_status = text_preview_for_scan(base, content or b"")
         if not draft_uri:
-            logger.warning(
-                "draft store write failed for %s/%s — policy scan may miss PII",
+            logger.error(
+                "draft store write FAILED for %s/%s — refusing to record an "
+                "unscannable file; aborting upload. Check EM_DRAFT_MINIO_* "
+                "(endpoint/credentials/bucket) connectivity.",
                 collection_name, base,
             )
+            failed.append(base)
+            continue
         if not preview:
             logger.warning(
                 "no text extracted at upload for %s/%s (status=%s)",
@@ -191,6 +203,13 @@ async def store_drafts_only(
             "text_preview": preview,
             "extraction_status": extraction_status,
         }
+    if failed:
+        raise draft_store.DraftStoreError(
+            f"Draft store write failed for {len(failed)} file(s): "
+            f"{', '.join(failed)}. The draft store (EM_DRAFT_MINIO_*) is enabled "
+            "but unreachable/misconfigured — upload aborted so files are not left "
+            "silently unscanned."
+        )
     return draft_meta
 
 
@@ -274,17 +293,21 @@ async def _add_drafts_to_upstream(collection_name: str, documents: list[ScanDocu
             continue
         draft_uri = meta.get("draft_uri")
         if not draft_uri:
-            logger.warning("temp-add %s: doc '%s' has no draft_uri", collection_name, doc.filename)
+            logger.error(
+                "temp-add %s: doc '%s' has NO draft_uri — it will be skipped from the "
+                "ingestion (vector) scan; re-upload it with the draft store reachable",
+                collection_name, doc.filename,
+            )
             continue
         raw = await draft_store.read_draft(draft_uri)
         if raw is None:
-            logger.warning("temp-add %s: draft missing from MinIO for '%s' (uri=%s)", collection_name, doc.filename, draft_uri)
+            logger.error("temp-add %s: draft MISSING from object store for '%s' (uri=%s)", collection_name, doc.filename, draft_uri)
             continue
         logger.info("temp-add %s: read %d bytes for '%s'", collection_name, len(raw), doc.filename)
         payload.append((doc.filename, raw, meta.get("content_type")))
 
     if not payload:
-        logger.warning("temp-add %s: NO files to push to upstream (payload empty)", collection_name)
+        logger.error("temp-add %s: NO files to push to upstream (payload empty) — ingestion scan cannot run", collection_name)
         return 0
 
     try:
@@ -459,7 +482,22 @@ async def run_collection_scan(
         added = await _add_drafts_to_upstream(collection_name, documents)
         messages.append(f"{added} file(s) added to upstream for scan")
         result.files_scanned = max(result.files_scanned, len(documents))
-
+        # Hard-fail instead of silently completing: if NOT ONE draft could be
+        # pushed, the temp cognify would scan nothing and the ingestion-stage
+        # policies (PII/semantic) would be silently skipped — yet the stage
+        # would still be marked done below, letting cognify pass unscanned.
+        # Refuse, so the gap is visible and the cognify gate keeps blocking.
+        if added == 0:
+            await scan_store.finish_run(
+                run_id, status="failed",
+                summary={"error": "no draft files available for ingestion scan"},
+            )
+            raise PolicyEngineError(
+                f"Ingestion (vector) policy scan aborted for '{collection_name}': "
+                f"none of the {len(documents)} file(s) had a readable draft in the "
+                "object store, so PII/semantic policies would be silently skipped. "
+                "Fix the draft store (EM_DRAFT_MINIO_*) and re-upload the files."
+            )
         try:
             cognify_resp = await get_upstream().cognify_routed(
                 collection_name,
