@@ -26,6 +26,13 @@ class AgentProvider(str, Enum):
     LANGGRAPH = "langgraph"
     CREWAI = "crewai"
     UNIVERSAL_PROVIDER = "universal_provider"
+    # PI2 shortcut (UMP/RIAI-0000): UMP seeds its A2A agents (ump-refine, …) with
+    # provider="ump". AgentProvider is really a hosting/runtime taxonomy
+    # (bedrock/azure/vertex/langgraph/crewai/universal), so "ump" as a provider is
+    # NOT the intended design — universal_provider (or fixing the UMP seed) would be
+    # more idiomatic. Added so the seeded rows validate without an IH-side data
+    # migration for the PI2 release. Revisit post-PI2. See UMP runbook §4.
+    UMP = "ump"
 
 
 class AgentProtocol(str, Enum):
