@@ -17,14 +17,18 @@ COPY requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt
 RUN pip install --no-cache-dir fastmcp==3.1.1
 
+# Install and bootstrap OpenTelemetry
+RUN opentelemetry-bootstrap -a install
+
 # Copy application code
 COPY . .
 
 # Expose port (match APP_PORT in .env or default FastAPI port)
-EXPOSE 8000
+EXPOSE 8002
 
 # Set environment variables (override in production as needed)
 ENV PYTHONUNBUFFERED=1
+ENV PYTHONPATH=/app
 
-# Start the FastAPI app using Uvicorn
-CMD ["uvicorn", "src.reinvention_ai_integration_hub.app:app", "--host", "0.0.0.0", "--port", "8000"]
+# Start the FastAPI app using Uvicorn with OpenTelemetry instrumentation
+CMD ["opentelemetry-instrument", "uvicorn", "src.reinvention_ai_integration_hub.app:app", "--host", "0.0.0.0", "--port", "8002"]

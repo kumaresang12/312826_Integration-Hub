@@ -26,8 +26,8 @@ async def root(token_claims: TokenClaims = Depends(get_token_claims)):
 
 
 @router.get("/health")
-async def health_check(token_claims: TokenClaims = Depends(get_token_claims)):
-    """Health check endpoint."""
+async def health_check():
+    """Health check endpoint (public - no auth required for Docker health checks)."""
     return {
         "status": "healthy",
         "timestamp": datetime.utcnow().isoformat(),

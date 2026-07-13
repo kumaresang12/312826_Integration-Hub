@@ -8,7 +8,7 @@ services:
     image: journey-builder-api:latest
     container_name: journey-builder-api
     ports:
-      - "8000:8000"
+      - "8002:8002"
     environment:
       # Core Configuration
       - PYTHONUNBUFFERED=1
@@ -25,8 +25,24 @@ services:
       - LITELLM_PROXY_URL=${LITELLM_PROXY_URL:-http://litellm:4000}
       - CHAT_MODEL=${CHAT_MODEL:-auto}
       
+      # External Service URLs (host machine)
+      - ASL_URL=http://host.docker.internal:8001
+      - DOCUMENT_API_BASE_URL=http://host.docker.internal:8000
+      
       # Optional: Agentic Mode
       - AGENTIC_MODE_ENABLED=${AGENTIC_MODE_ENABLED:-true}
+      
+      # OpenTelemetry Configuration
+      - OTEL_SERVICE_NAME=integration-hub
+      - OTEL_EXPORTER_OTLP_ENDPOINT=http://ih-otel-collector:4318
+      - OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf
+      - OTEL_TRACES_EXPORTER=otlp
+      - OTEL_METRICS_EXPORTER=otlp
+      - OTEL_PYTHON_LOGGING_AUTO_INSTRUMENTATION_ENABLED=true
+    
+    depends_on:
+      - postgres
+      - ih-otel-collector
     
     # Optional: Mount skills directory for development (comment out for production)
     # volumes:
@@ -35,7 +51,7 @@ services:
     restart: unless-stopped
     
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=5)"]
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8002/health', timeout=5)"]
       interval: 30s
       timeout: 10s
       retries: 3
@@ -51,6 +67,17 @@ services:
           cpus: '1'
           memory: 512M
 
+  ih-otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.110.0
+    container_name: ih-otel-collector
+    command: ["--config=/etc/otel-collector-config.yaml"]
+    volumes:
+      - ./otel-collector-config.yaml:/etc/otel-collector-config.yaml
+    ports:
+      - "4319:4318"  # HTTP endpoint (external access, avoid conflict)
+      - "4320:4317"  # gRPC endpoint (external access, avoid conflict)
+    restart: unless-stopped
+
   postgres:
     image: postgres:15-alpine
     container_name: journey-builder-postgres
@@ -59,7 +86,7 @@ services:
       - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-password}
       - POSTGRES_DB=${POSTGRES_DB:-integration_hub_db}
     ports:
-      - "5432:5432"
+      - "5435:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
       - ./db_configration/schema.sql:/docker-entrypoint-initdb.d/schema.sql
