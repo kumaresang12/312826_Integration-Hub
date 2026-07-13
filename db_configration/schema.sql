@@ -15,6 +15,7 @@ CREATE TABLE IF NOT EXISTS ih_tenant_configs (
     litellm_api_key VARCHAR(255) NOT NULL,        -- API key for auth
     llm_cache_config JSONB,                        -- Single JSON object for all LLM cache settings
     mcp_server_urls TEXT NOT NULL,                -- Comma-separated MCP URLs
+    mcp_allowed_tools TEXT,                        -- JSON array of allowed MCP tool names (NULL = no restriction)
     enable_fallback_agent BOOLEAN DEFAULT true,   -- Enable fallback agent for unmatched steps
     fallback_agent_id VARCHAR(100),
     
