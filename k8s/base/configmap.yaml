@@ -13,10 +13,10 @@ data:
   PYTHONUNBUFFERED: "1"
   LOG_LEVEL: "INFO"
   APP_RELOAD: "false"
+  APP_ENV: "${APP_ENV}"
 
   # Skills Configuration
   USE_SKILL_BUILDER: "true"
-  # TODO - Market Research UMP - Demo (Not product due to scripted flow)
   SKILL_SET: "ump"
   STEP_WISE_AGENT_MATCHING: "false"
 
@@ -30,6 +30,8 @@ data:
 
   # Authentication
   ENABLE_API_KEY_AUTH: "true"
+
+  # Pinkfish Configuration
   PINKFISH_API_URL: 'https://app-api.app.pinkfish.ai'
   PINKFISH_MCP_URL: 'https://mcp.app.pinkfish.ai'
   PINKFISH_API_KEY: 'pf_live_uhjmigsl8o3dd7dbphg1cxzj31kd9rr2'
@@ -42,62 +44,67 @@ data:
   PINKFISH_CLIENT_ID: 'd6ac4mmhqjec73kckbn0'
   PINKFISH_CLIENT_SECRET: 'pf_live_uhjmigsl8o3dd7dbphg1cxzj31kd9rr2'
 
-
-
   # Document API Configuration
-  DOCUMENT_API_BASE_URL: "https://dev01.riai-le.accenture.com/riai/enterprise-memory"
+  DOCUMENT_API_BASE_URL: "${ENVIRONMENT_URL}/riai/enterprise-memory"
   DOCUMENT_API_LANGUAGE: "en"
   DOCUMENT_API_CLASSIFICATION_CONTEXT: "method1"
-  DOCUMENT_API_TENANT_ID: "emtenant1"
+  DOCUMENT_API_TENANT_ID: "${EM_TENANT_ID}"
 
-  KEYCLOAK_URL: "https://dev01.riai-le.accenture.com/keycloak"
-  KEYCLOAK_REALM: "riai-sec"
-  KEYCLOAK_TOKEN_AUDIENCE: "integration-hub-backend-core"
+  KEYCLOAK_URL: "${KEYCLOAK_URL}"
+  KEYCLOAK_REALM: "${KEYCLOAK_REALM}"
+  KEYCLOAK_TOKEN_AUDIENCE: "${KEYCLOAK_TOKEN_AUDIENCE}"
 
   # Hub service client — used for OBO token exchange only
-
-  KEYCLOAK_CLIENT_ID: "integration-hub-backend-core"
+  KEYCLOAK_CLIENT_ID: "${KEYCLOAK_CLIENT_ID}"
   KEYCLOAK_VERIFY_SSL: "true"
-  # Allowed downstream audiences for token exchange
 
-  TOKEN_EXCHANGE_AUDIENCES: "enterprise-memory-backend-core"
+  # Allowed downstream audiences for token exchange
+  TOKEN_EXCHANGE_AUDIENCES: "${TOKEN_EXCHANGE_AUDIENCES}"
   DECISION_API_URL: ""
 
   EXECUTOR_BACKEND: "temporal"
   EXECUTOR_ACTIVITY_RETRY_MAX_ATTEMPTS: "3"
-  EXECUTOR_TEMPORAL_ADDRESS: "temporal-frontend-headless.temporal.svc.cluster.local:7233"
-  # EXECUTOR_TEMPORAL_NAMESPACE: '${TEMPORAL_NAMESPACE}'
-  EXECUTOR_TEMPORAL_NAMESPACE: "default"
+  EXECUTOR_TEMPORAL_ADDRESS: "${TEMPORAL_ADDRESS}"
+  EXECUTOR_TEMPORAL_NAMESPACE: "${TEMPORAL_NAMESPACE}"
   EXECUTOR_TASK_QUEUE: "ih-tasks-default"
   EXECUTOR_WORKFLOW_EXECUTION_TIMEOUT_SECONDS: "600"
   EXECUTOR_ACTIVITY_START_TO_CLOSE_TIMEOUT_SECONDS: "300"
   EXECUTOR_MAX_CONCURRENT_ACTIVITIES: "1"
   EXECUTOR_SSE_POLL_INTERVAL_MS: "500"
+
+  # Extended Thinking
   IH_EXTENDED_THINKING_ENABLED: "true"
   IH_EXTENDED_THINKING_BUDGET_TOKENS: "50000"
-  IH_EXTENDED_THINKING_DISPLAY: "summarized" #can put ommitted for detailed thinking
+  IH_EXTENDED_THINKING_DISPLAY: "summarized"
   IH_EXTENDED_THINKING_MODELS: "bedrock-claude-sonnet-4-6,bedrock-claude-haiku-4-5,bedrock-claude-sonnet-4-5"
+
   AGENT_SOURCE: "registry"
 
   # Agentic Mode
   AGENTIC_MODE_ENABLED: "true"
 
   # LiteLLM Configuration
-  LITELLM_BASE: "https://dev01.riai-le.accenture.com/litellm"
-  LITELLM_MASTER_KEY: "sk-$lQNxQ2Mnf(s*{]kW5kAX2s0+{uZXd&>"
+  LITELLM_PROXY_URL: "${LITELLM_PROXY_URL}"
+
+  # Redis
+  REDIS_URL: "${REDIS_URL}"
 
   # Integration Hub Configuration
   INTEGRATION_HUB_ROUTING_MODEL: "fast"
-  INTEGRATION_HUB_SELF_BASE: "http://renai-backend-backup-alb-1422184148.us-east-1.elb.amazonaws.com"
+  INTEGRATION_HUB_SELF_BASE: "${ENVIRONMENT_URL}/riai/integration-hub-v3"
   INTEGRATION_HUB_UPSTREAM_MODEL: "default"
-  INTEGRATION_HUB_API_KEY: "riai-dev-key-2026-c9d5a3f7"
   INTEGRATION_HUB_PLACEHOLDER_MODEL: "integration-hub"
 
   # Auth Configuration
   AUTH_METHOD: "keycloak"
-  ANTHROPIC_API_KEY: "sk-12345"
-  X_API_KEYS: "demo-api-key-123,test-key-456,riai-dev-key-2026-c9d5a3f7"
-  DOCUMENT_API_KEY: "APIkey"
+
+  # Tenant IDs
+  IH_TENANT_ID: "${IH_TENANT_ID}"
+  EM_TENANT_ID: "${EM_TENANT_ID}"
+
+  # Tools
+  TOOLS_REGION: "${TOOLS_REGION}"
+  TOOLS_SERVICE_URL: "${TOOLS_SERVICE_URL}"
 
   # ASL URL
-  ASL_URL: "https://dev01.riai-le.accenture.com/riai/construct-auxiliary-services"
+  ASL_URL: "${ENVIRONMENT_URL}/riai/construct-auxiliary-services"

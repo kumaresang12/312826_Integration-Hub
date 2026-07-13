@@ -29,8 +29,6 @@ spec:
                 name: integration-hub-pinkfish
                 port:
                   name: pinkfish
-   
-    # Replace with your actual domain
     - http:
         paths:
           - path: /riai/integration-hub-v3(/|$)(.*)
@@ -40,8 +38,3 @@ spec:
                 name: integration-hub
                 port:
                   name: http
-  # Uncomment to enable TLS
-  # tls:
-  #   - hosts:
-  #       - integration-hub.example.com
-  #     secretName: integration-hub-tls
