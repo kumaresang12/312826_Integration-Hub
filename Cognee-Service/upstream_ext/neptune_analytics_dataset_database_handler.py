@@ -19,14 +19,20 @@ and ``neo4j_aura_dev`` - there is no ``neptune_analytics`` handler, so with
 handler fills that gap so Milvus per-dataset VECTOR isolation keeps working with
 ACL on while the graph lives in Neptune Analytics.
 
-Isolation model (shared graph)
-==============================
+Isolation model (shared graph + logical partition)
+==================================================
 A Neptune Analytics graph is a single managed AWS resource addressed by its
-graph id (``g-...``); there is no concept of per-tenant sub-databases. So this
-handler is a strict PASS-THROUGH: every dataset maps to the SAME graph id/URL
-and all data co-mingles in one Neptune Analytics graph. Logical per-dataset
-scoping is still achieved by cognee's ``belongs_to_set`` / ``node_set`` filtering
-at query time (the same mechanism used for the shared-Memgraph setup).
+graph id (``g-...``); there is no concept of per-tenant sub-databases. Every
+dataset therefore maps to the SAME graph id/URL and physically co-mingles in one
+Neptune Analytics graph.
+
+To still isolate datasets, this handler emits a DISTINCT
+``graph_database_name = ds_<dataset_id>`` per dataset when
+``GRAPH_DATASET_PARTITION`` is enabled. That name flows to the graph factory as
+``database_name`` and is picked up by ``PartitionedNeptuneAnalyticsAdapter`` as
+its ``__partition__`` value, which stamps/filters every node and edge by dataset
+(see ``neptune_partition_adapter.py``). When partitioning is off the handler is a
+strict PASS-THROUGH (shared name) and behaviour matches the legacy shared graph.
 ``delete_dataset`` is a no-op here (dropping a whole shared graph for one dataset
 would be wrong); reset the graph out-of-band if you need a clean slate.
 
@@ -37,6 +43,7 @@ in ``run_upstream_cognee.py``
 
 from __future__ import annotations
 
+import os
 from typing import Optional
 from uuid import UUID
 
@@ -48,6 +55,13 @@ from cognee.modules.users.models import DatasetDatabase, User
 from cognee.shared.logging_utils import get_logger
 
 logger = get_logger("NeptuneAnalyticsDatasetDatabaseHandler")
+
+_PARTITION_ENABLED = os.getenv("GRAPH_DATASET_PARTITION", "").strip().lower() in (
+    "1",
+    "true",
+    "yes",
+    "on",
+)
 
 
 class NeptuneAnalyticsDatasetDatabaseHandler(DatasetDatabaseHandlerInterface):
@@ -64,17 +78,33 @@ class NeptuneAnalyticsDatasetDatabaseHandler(DatasetDatabaseHandlerInterface):
                 f"'{graph_config.graph_database_provider}')."
             )
 
-        # Pass-through: a Neptune Analytics graph is a single managed resource, so
-        # every dataset resolves to the same graph URL (neptune-graph://g-...).
-        # The graph id carried by the URL is what create_graph_engine uses; the
-        # stored name is only a human-readable label (column is NOT NULL).
+        # A Neptune Analytics graph is a single managed resource, so every
+        # dataset resolves to the same graph URL (neptune-graph://g-...). The
+        # graph id carried by the URL is what create_graph_engine uses.
         graph_url = graph_config.graph_database_url
-        graph_name = graph_config.graph_database_name or graph_url or "neptune_analytics"
-        logger.info(
-            "Mapping dataset %s to the shared Neptune Analytics graph at %s",
-            dataset_id,
-            graph_url,
-        )
+
+        # When partitioning is enabled, hand back a DISTINCT logical name per
+        # dataset. This becomes ``database_name`` at the graph factory and the
+        # ``__partition__`` value inside PartitionedNeptuneAnalyticsAdapter, so a
+        # single shared Neptune graph is logically split per dataset. Without a
+        # dataset_id (or with partitioning off) fall back to the shared label.
+        if _PARTITION_ENABLED and dataset_id is not None:
+            graph_name = f"ds_{dataset_id}"
+            logger.info(
+                "Mapping dataset %s to partition '%s' on the shared Neptune "
+                "Analytics graph at %s",
+                dataset_id,
+                graph_name,
+                graph_url,
+            )
+        else:
+            graph_name = graph_config.graph_database_name or graph_url or "neptune_analytics"
+            logger.info(
+                "Mapping dataset %s to the shared Neptune Analytics graph at %s "
+                "(no partition)",
+                dataset_id,
+                graph_url,
+            )
 
         return {
             "graph_database_name": graph_name,

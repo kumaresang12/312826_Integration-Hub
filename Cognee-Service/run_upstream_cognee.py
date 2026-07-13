@@ -2592,6 +2592,76 @@ def _apply_neptune_analytics_dataset_database_handler_patch() -> None:
     )
 
 
+def _apply_neptune_partition_graph_adapter_patch() -> None:
+    """Register the partition-aware Neptune Analytics graph adapter.
+
+    Neptune Analytics is one shared managed graph, so with
+    ``ENABLE_BACKEND_ACCESS_CONTROL=true`` every dataset co-mingles and
+    ``/api/v1/visualize`` (and EM graph stats) return EVERY dataset's data
+    instead of just the requested collection's. We fix this the same way the
+    Memgraph deployment does: register a subclass
+    (``PartitionedNeptuneAnalyticsAdapter``) that stamps a ``__partition__``
+    property on write and filters by it on read/delete.
+
+    Wiring detail: cognee's ``get_graph_engine`` checks the graph
+    ``supported_databases`` registry BEFORE its built-in ``neptune_analytics``
+    branch. Registering our subclass under ``neptune_analytics`` therefore makes
+    the factory take the *community-adapter* path, which passes
+    ``database_name=<dataset graph_database_name>`` (the built-in branch does
+    NOT) — that name is the per-dataset ``ds_<uuid>`` partition emitted by
+    ``NeptuneAnalyticsDatasetDatabaseHandler``. Our subclass adapts the
+    community-path kwargs (``graph_database_url`` -> graph id) back onto the
+    native Neptune constructor.
+
+    No-op unless ``GRAPH_DATABASE_PROVIDER=neptune_analytics`` AND
+    ``GRAPH_DATASET_PARTITION`` is enabled. Must run before the first
+    ``get_graph_engine`` call. Idempotent (``use_graph_adapter`` overwrites the
+    registry entry).
+    """
+    if os.getenv("GRAPH_DATABASE_PROVIDER", "").strip().lower() != "neptune_analytics":
+        return
+    if os.getenv("GRAPH_DATASET_PARTITION", "").strip().lower() not in (
+        "1",
+        "true",
+        "yes",
+        "on",
+    ):
+        return
+
+    try:
+        from cognee.infrastructure.databases.graph.use_graph_adapter import (
+            use_graph_adapter,
+        )
+    except ImportError as exc:
+        print(
+            "[run_upstream_cognee] could not import cognee use_graph_adapter "
+            f"({exc}); cannot register partition-aware Neptune adapter. Graph "
+            "datasets will co-mingle in the shared Neptune Analytics graph.",
+            file=sys.stderr,
+        )
+        return
+
+    try:
+        from upstream_ext.neptune_partition_adapter import (
+            PartitionedNeptuneAnalyticsAdapter,
+        )
+    except ImportError as exc:
+        print(
+            "[run_upstream_cognee] GRAPH_DATASET_PARTITION is on but the "
+            f"partition-aware Neptune adapter could not be imported ({exc}); "
+            "falling back to the shared (co-mingled) Neptune Analytics graph.",
+            file=sys.stderr,
+        )
+        return
+
+    use_graph_adapter("neptune_analytics", PartitionedNeptuneAnalyticsAdapter)
+    print(
+        "[run_upstream_cognee] registered partition-aware Neptune Analytics graph "
+        "adapter (GRAPH_DATASET_PARTITION on -> per-dataset __partition__ "
+        "isolation on the shared Neptune graph)"
+    )
+
+
 def _apply_video_loader_patch() -> None:
     """Register the vendored VideoLoader so videos are parsed into text.
 
@@ -2986,6 +3056,12 @@ def main() -> None:
     # for it — register a pass-through one so access control stays enabled with the
     # (shared) Neptune Analytics graph (no-op unless provider=neptune_analytics).
     _apply_neptune_analytics_dataset_database_handler_patch()
+    # Register the partition-aware Neptune Analytics graph adapter when
+    # GRAPH_DATABASE_PROVIDER=neptune_analytics AND GRAPH_DATASET_PARTITION is
+    # on, so datasets are isolated (__partition__ stamp/filter) on the shared
+    # Neptune graph instead of co-mingling. No-op otherwise. Must precede the
+    # first get_graph_engine call so the provider resolves to our subclass.
+    _apply_neptune_partition_graph_adapter_patch()
 
     # Thread node_name (app_id/NodeSet) into the RAG_COMPLETION & CHUNKS
     # retrievers so app-scoped search stops leaking other apps' chunks.

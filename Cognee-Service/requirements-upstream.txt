@@ -43,6 +43,18 @@ pymilvus>=2.5.0,<3
 # the Memgraph Bolt endpoint (bolt://host:7687).
 neo4j>=5.0,<6
 
+# Amazon Neptune Analytics graph store (optional — only when
+# GRAPH_DATABASE_PROVIDER=neptune_analytics). cognee 1.1 ships a NATIVE
+# neptune_analytics graph adapter (no vendored adapter needed), but that adapter
+# talks to Neptune Analytics via LangChain's AWS integration, so `langchain_aws`
+# must be installed or startup/ingest fails with:
+#   "langchain_aws is not installed. Please install it with 'pip install langchain_aws'".
+# AWS auth comes from the credential chain (AWS_PROFILE + AWS_DEFAULT_REGION in the
+# upstream .env); boto3 (below) provides the underlying SDK. Also set
+# GRAPH_DATASET_DATABASE_HANDLER=neptune_analytics so multi-user access control
+# passes under ENABLE_BACKEND_ACCESS_CONTROL=true.
+langchain_aws>=0.2.0
+
 # Turbopuffer vector store (optional — only when VECTOR_DB_PROVIDER=turbopuffer).
 # cognee 1.1's core factory has no Turbopuffer branch, and the published
 # `cognee-community-vector-adapter-turbopuffer` package can't be installed here
