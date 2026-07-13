@@ -1,3 +1,15 @@
+# =============================================================================
+# UMP Build Workflow for Integration Hub
+# =============================================================================
+# Builds, tests, pushes the UMP image to ECR (reinvention-ai/ump-integration-hub),
+# packages k8s manifests + deploy values, and publishes artifacts. Deployment is
+# handled centrally by 312826_ci-cd/deploy-application.yml.
+#
+# Dispatch-only by design (build-once-deploy-many): UMP builds are triggered via
+# repository_dispatch from UMP orchestration, not on push. The push/pull_request
+# triggers are intentionally left commented out — see dev's build-integration-hub.yml
+# for the auto-build variant used by the (non-UMP) IH pipeline.
+# =============================================================================
 name: Build UMP Integration Hub
 run-name: Build UMP Integration Hub | version=${{ inputs.version-override || github.event.client_payload.version || 'auto' }} | ref=${{ github.event.client_payload.ref_name || github.ref_name }}
 
