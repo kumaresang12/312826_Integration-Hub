@@ -2,7 +2,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: integration-hub-pinkfish
-  namespace: integration-hub-v3
+  namespace: integration-hub
   labels:
     app.kubernetes.io/name: integration-hub
     app.kubernetes.io/component: pinkfish
@@ -56,7 +56,7 @@ spec:
                 topologyKey: kubernetes.io/hostname
       containers:
         - name: pinkfish-hub
-          image: reinvention-ai/integration-hub-v3:latest
+          image: reinvention-ai/integration-hub:latest
           imagePullPolicy: Always
           command: ["python", "utils/run_pinkfish_hub.py"]
           ports:

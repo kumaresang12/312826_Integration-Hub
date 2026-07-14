@@ -2,6 +2,6 @@ apiVersion: policy/v1
 kind: PodDisruptionBudget
 metadata:
   name: integration-hub
-  namespace: integration-hub-v3
+  namespace: integration-hub
 spec:
   minAvailable: 2

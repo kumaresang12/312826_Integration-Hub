@@ -2,7 +2,7 @@ apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
   name: integration-hub
-  namespace: integration-hub-v3
+  namespace: integration-hub
   labels:
     app.kubernetes.io/name: integration-hub
     app.kubernetes.io/component: api
@@ -22,7 +22,7 @@ spec:
   rules:
     - http:
         paths:
-          - path: /riai/integration-hub-v3-pinkfish(/|$)(.*)
+          - path: /riai/integration-hub-pinkfish(/|$)(.*)
             pathType: ImplementationSpecific
             backend:
               service:
@@ -31,7 +31,7 @@ spec:
                   name: pinkfish
     - http:
         paths:
-          - path: /riai/integration-hub-v3(/|$)(.*)
+          - path: /riai/integration-hub(/|$)(.*)
             pathType: ImplementationSpecific
             backend:
               service:

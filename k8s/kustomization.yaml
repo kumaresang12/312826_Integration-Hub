@@ -3,6 +3,6 @@ kind: Kustomization
 resources:
   - base
 images:
-  - name: reinvention-ai/integration-hub-v3
-    newName: reinvention-ai/integration-hub-v3
+  - name: reinvention-ai/integration-hub
+    newName: reinvention-ai/integration-hub
     newTag: latest

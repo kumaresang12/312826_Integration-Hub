@@ -331,7 +331,7 @@ mcp_servers:
   # Pinkfish MCP servers via OAuth2 (see pinkfish_* entries below).
   # Remove this block entirely once the direct-OAuth approach is validated in prod.
   # pinkfish:
-  #   url: 'https://dev01.riai-le.accenture.com/riai/integration-hub-v3-pinkfish/v2/_pinkfish_mcp/mcp'
+  #   url: 'https://dev01.riai-le.accenture.com/riai/integration-hub-pinkfish/v2/_pinkfish_mcp/mcp'
   #   transport: 'http'
   #   auth_type: 'none'
   #   mcp_info:

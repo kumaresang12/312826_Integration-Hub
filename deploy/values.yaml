@@ -1,7 +1,7 @@
 apiVersion: riai.accenture.com/v1
 kind: PlaceholderValues
 metadata:
-  name: integration-hub-v3
+  name: integration-hub
 
 values:
   # ── Environment (from env config files in 312826_ci-cd) ───────────
