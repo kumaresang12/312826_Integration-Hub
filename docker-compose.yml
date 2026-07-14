@@ -29,6 +29,9 @@ services:
       - ASL_URL=http://host.docker.internal:8001
       - DOCUMENT_API_BASE_URL=http://host.docker.internal:8000
       
+      # Auth
+      - KEYCLOAK_ENABLED=${KEYCLOAK_ENABLED:-false}
+
       # Optional: Agentic Mode
       - AGENTIC_MODE_ENABLED=${AGENTIC_MODE_ENABLED:-true}
       

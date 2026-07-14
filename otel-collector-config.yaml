@@ -7,16 +7,12 @@ receivers:
         endpoint: 0.0.0.0:4318
 
 exporters:
-  clickhouse:
-    endpoint: tcp://host.docker.internal:9000
-    database: otel
-    ttl: 72h
-    timeout: 10s
-    retry_on_failure:
-      enabled: true
-      initial_interval: 5s
-      max_interval: 30s
-      max_elapsed_time: 300s
+  # Reach SigNoz collector via the host-mapped port (24317→4317).
+  # Cannot use 'signoz-otel-collector:4317' directly — different Docker network.
+  otlp:
+    endpoint: host.docker.internal:24317
+    tls:
+      insecure: true
 
   logging:
     loglevel: info
@@ -31,12 +27,12 @@ service:
     traces:
       receivers: [otlp]
       processors: [batch]
-      exporters: [clickhouse, logging]
+      exporters: [otlp, logging]
     
     metrics:
       receivers: [otlp]
       processors: [batch]
-      exporters: [clickhouse, logging]
+      exporters: [otlp, logging]
     
     logs:
       receivers: [otlp]
