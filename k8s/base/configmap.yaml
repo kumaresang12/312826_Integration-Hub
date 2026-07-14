@@ -129,3 +129,7 @@ data:
 
   # Conversation summary
   IH_LOCAL_CONV_SUMMARY: "false"
+
+  MINIO_ENDPOINT: "${MINIO_ENDPOINT}"
+  MINIO_BUCKET: verbose-results
+  MINIO_PUBLIC_ENDPOINT: "${MINIO_EXTERNAL_ENDPOINT}

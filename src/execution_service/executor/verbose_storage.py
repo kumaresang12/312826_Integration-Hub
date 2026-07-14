@@ -63,7 +63,7 @@ def _sanitize(segment: Any) -> str:
 
 
 # Default verbose size threshold: 100 KB
-_DEFAULT_VERBOSE_THRESHOLD_BYTES = 100 * 1024
+_DEFAULT_VERBOSE_THRESHOLD_BYTES = 1000 * 1024
 
 
 class VerboseStorageClient:
@@ -82,6 +82,15 @@ class VerboseStorageClient:
         self.access_key = os.getenv("MINIO_ACCESS_KEY", "")
         self.secret_key = os.getenv("MINIO_SECRET_KEY", "")
         self.secure = _env_bool("MINIO_SECURE", False)
+        # Public endpoint used ONLY to generate presigned GET URLs. Uploads and
+        # bucket operations always go through the internal ``MINIO_ENDPOINT``,
+        # but the presigned URL handed to the UI/browser must point at a host
+        # reachable from outside the cluster. Because the endpoint host is part
+        # of the SigV4 signature, the URL is signed against this public host via
+        # a dedicated presign client (see ``_get_presign_client``). Falls back
+        # to the internal endpoint when unset.
+        self.public_endpoint = os.getenv("MINIO_PUBLIC_ENDPOINT", "")
+        self.public_secure = _env_bool("MINIO_PUBLIC_SECURE", self.secure)
         try:
             self.expiry = int(os.getenv("VERBOSE_PRESIGN_EXPIRY", "3600"))
         except (TypeError, ValueError):
@@ -94,6 +103,7 @@ class VerboseStorageClient:
             self.size_threshold = _DEFAULT_VERBOSE_THRESHOLD_BYTES
 
         self._client = None
+        self._presign_client = None
         self._bucket_ready = False
 
     def is_configured(self) -> bool:
@@ -118,6 +128,28 @@ class VerboseStorageClient:
             )
         return self._client
 
+    def _get_presign_client(self):
+        """Client used ONLY to generate presigned GET URLs.
+
+        When ``MINIO_PUBLIC_ENDPOINT`` is set, presigning is performed against
+        the public host so the returned URL is reachable by external clients
+        (uploads still flow through the internal endpoint). Presigning is a
+        pure local signing operation (no network call), so this client never
+        needs to reach the public host. Falls back to the internal client when
+        no public endpoint is configured."""
+        if not self.public_endpoint:
+            return self._get_client()
+        if self._presign_client is None:
+            from minio import Minio
+
+            self._presign_client = Minio(
+                self.public_endpoint,
+                access_key=self.access_key,
+                secret_key=self.secret_key,
+                secure=self.public_secure,
+            )
+        return self._presign_client
+
     def _ensure_bucket(self, client) -> None:
         if self._bucket_ready:
             return
@@ -138,7 +170,10 @@ class VerboseStorageClient:
             length=len(content),
             content_type=content_type or "application/octet-stream",
         )
-        return client.presigned_get_object(
+        # Sign the GET URL against the public endpoint (when configured) so the
+        # UI/browser can fetch the object from outside the cluster.
+        presign_client = self._get_presign_client()
+        return presign_client.presigned_get_object(
             self.bucket,
             object_key,
             expires=timedelta(seconds=self.expiry),
