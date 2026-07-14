@@ -39,8 +39,8 @@ jobs:
     name: Build & Publish
     uses: Accenture-NEU/312826_ci-cd/.github/workflows/py-build-publish.yml@dev
     with:
-      app-name: integration-hub-v3
-      ecr-repository: reinvention-ai/integration-hub-v3
+      app-name: integration-hub
+      ecr-repository: reinvention-ai/integration-hub
       working-directory: '.'
       python-version: '3.11'
       skip-tests: true
