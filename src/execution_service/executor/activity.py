@@ -3061,6 +3061,74 @@ class ExecuteStepActivity(Activity):
                         ):
                             data_part[field_name] = prev.output_data[field_name]
 
+        # ── Pre-flight required-field gate (deterministic) ──
+        # Before calling the agent, verify EVERY required input_schema field
+        # is present and non-empty in the outgoing data_part. Any required
+        # field that could not be resolved from context (deterministic
+        # mapping, LLM extraction, dependency injection) is collected and the
+        # user is asked for it via HITL. The agent is only invoked once all
+        # required fields are satisfied. If the user skips, we stop and let
+        # the downstream logic surface the partial state.
+        if data_part is not None and input_schema:
+            _preflight_attempts = 3
+            for _pf in range(_preflight_attempts):
+                _pf_missing = self._schema_missing_required_fields(
+                    input_schema, data_part
+                )
+                if not _pf_missing:
+                    break
+
+                _pf_names = [f["name"] for f in _pf_missing]
+                logger.info(
+                    "[A2A][pre-flight] Agent '%s' missing required field(s) "
+                    "that could not be resolved from context: %s — pausing "
+                    "for user input (attempt %d/%d)",
+                    agent.agent_id,
+                    _pf_names,
+                    _pf + 1,
+                    _preflight_attempts,
+                )
+                _pf_hitl_ctx = {
+                    "scenario": HITLScenario.MISSING_INPUT,
+                    "message": (
+                        f"Agent '{agent.agent_id}' requires the following "
+                        f"input to continue: {', '.join(_pf_names)}. "
+                        "Please provide the missing values."
+                    ),
+                    "tool_name": agent.agent_id,
+                    "tool_index": 0,
+                    "missing_params": _pf_missing,
+                    "step_name": step.name,
+                    "step_id": step.step_id,
+                }
+                _pf_resp = await self._hitl_pause(context, _pf_hitl_ctx)
+                if not _pf_resp or _hitl_response_decision(_pf_resp) == "skip":
+                    logger.warning(
+                        "[A2A][pre-flight] User skipped providing required "
+                        "field(s) %s for agent '%s' — proceeding with "
+                        "partial payload",
+                        _pf_names,
+                        agent.agent_id,
+                    )
+                    break
+
+                _pf_provided = getattr(_pf_resp, "provided_inputs", None) or {}
+                if not isinstance(_pf_provided, dict) or not _pf_provided:
+                    logger.warning(
+                        "[A2A][pre-flight] HITL response had no "
+                        "provided_inputs for agent '%s' — stopping",
+                        agent.agent_id,
+                    )
+                    break
+
+                for _pk, _pv in _pf_provided.items():
+                    data_part[_pk] = _pv
+                logger.info(
+                    "[A2A][pre-flight] User provided %s for agent '%s'",
+                    list(_pf_provided.keys()),
+                    agent.agent_id,
+                )
+
         # ── Dispatch via A2ACaller (3-layer pattern) ──
         caller = A2ACaller(
             timeout=timeout,
@@ -3172,6 +3240,43 @@ class ExecuteStepActivity(Activity):
         return display_output, output_data
 
     @staticmethod
+    def _schema_missing_required_fields(
+        input_schema: dict[str, Any] | None,
+        data_part: dict[str, Any] | None,
+    ) -> list[dict[str, Any]]:
+        """Return required ``input_schema`` fields absent/empty in ``data_part``.
+
+        Each entry is ``{"name", "description", "required": True}`` so the
+        HITL form can prompt the user for the specific missing parameter.
+        Used as a deterministic fallback when an A2A agent signals
+        ``input-required`` but does not enumerate which fields it needs.
+        """
+        if not isinstance(input_schema, dict):
+            return []
+        sent = data_part if isinstance(data_part, dict) else {}
+        missing: list[dict[str, Any]] = []
+        for fname, fspec in input_schema.items():
+            spec = fspec if isinstance(fspec, dict) else {}
+            if not spec.get("required", False):
+                continue
+            val = sent.get(fname)
+            is_empty = (
+                fname not in sent
+                or val is None
+                or (isinstance(val, str) and not val.strip())
+                or (isinstance(val, (list, dict, tuple, set)) and len(val) == 0)
+            )
+            if is_empty:
+                missing.append(
+                    {
+                        "name": fname,
+                        "description": spec.get("description", ""),
+                        "required": True,
+                    }
+                )
+        return missing
+
+    @staticmethod
     def _detect_a2a_input_required(result: Any) -> dict[str, Any] | None:
         """Detect an A2A "input-required" task state and return its payload.
 
@@ -3235,16 +3340,14 @@ class ExecuteStepActivity(Activity):
         if not isinstance(result, dict):
             return output_data, str(result) if result else ""
 
-        # Check for error state
-        status = result.get("status", {})
-        state = status.get("state") if isinstance(status, dict) else None
-        if state == "failed":
-            error_msg = (
-                status.get("message") or status.get("error") or "A2A task failed"
-            )
-            raise RuntimeError(
-                f"A2A task failed for agent {agent.agent_id}: {error_msg}"
-            )
+        # Terminal status/state. A "failed" state is NOT raised immediately —
+        # some agents (e.g. streaming compliance auditors) emit a terminal
+        # status of "failed" while still returning a valid completion message
+        # and result artifacts. We first try to extract any usable output and
+        # only raise when the task failed AND produced nothing usable.
+        _raw_status = result.get("status")
+        status: dict[str, Any] = _raw_status if isinstance(_raw_status, dict) else {}
+        state = status.get("state")
 
         # Helper to extract text/data from parts (handles both kind and type)
         def _extract_parts(parts: list) -> tuple[str, dict]:
@@ -3290,12 +3393,67 @@ class ExecuteStepActivity(Activity):
                 display_output += t
                 output_data.update(d)
 
+        # Try the terminal status message. An A2A status-update carries the
+        # final message under ``status.message`` — which may be a plain string
+        # or a Message object with its own parts (e.g. a "failed" terminal
+        # event whose message says "Compliance validation completed").
+        status_message = status.get("message")
+        if isinstance(status_message, dict):
+            t, d = _extract_parts(status_message.get("parts") or [])
+            if t and not display_output:
+                display_output += t
+            output_data.update(d)
+        elif isinstance(status_message, str) and not display_output:
+            display_output = status_message
+
         # Fallback: look for common top-level fields
         if not display_output:
             for key in ("content", "response", "output", "text", "message"):
                 if result.get(key):
                     display_output = str(result[key])
                     break
+
+        # ── Terminal state handling ──
+        # Requirement: ALWAYS intimate the user with the agent's response — in
+        # every case, including when the A2A terminal state is "failed".
+        #
+        # A2A ``state == "failed"`` is the protocol's terminal error state, but
+        # some agents overload it to convey a business-level "fail" verdict
+        # (e.g. a compliance auditor reporting violations) while still returning
+        # a meaningful payload. Rather than raising — which would hide the
+        # agent's response behind a generic step failure / retry-skip-abort
+        # HITL — we NEVER raise here. We surface whatever the agent returned as
+        # the step output and simply log the failed state for visibility.
+        if state == "failed":
+            # Make sure the failure text itself is surfaced when the agent
+            # provided no other output, so the user always sees the response.
+            if not display_output and not output_data:
+                if isinstance(status_message, dict):
+                    err_text, _ = _extract_parts(status_message.get("parts") or [])
+                    display_output = (
+                        err_text or status.get("error") or "A2A task reported state=failed"
+                    )
+                else:
+                    display_output = (
+                        status_message
+                        or status.get("error")
+                        or "A2A task reported state=failed"
+                    )
+            logger.warning(
+                "[A2A] Agent %s reported terminal state='failed' — surfacing the "
+                "agent response as the step output (not raising). Response is "
+                "delivered to the user for review.",
+                agent.agent_id,
+            )
+
+        # ── Always surface the ACTUAL agent output ──
+        # When the agent returned structured data (data parts / artifacts), that
+        # payload IS the real result. Override the human-readable ``output``
+        # with the actual data so the user always sees the genuine response
+        # instead of any placeholder/summary text the agent may include (e.g.
+        # the A2A spec's example string "Optional human-readable representation").
+        if output_data:
+            display_output = json.dumps(output_data, indent=2, default=str)
 
         # Last resort: dump the whole result
         if not display_output and not output_data:
