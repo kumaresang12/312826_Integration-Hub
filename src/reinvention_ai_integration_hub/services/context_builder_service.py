@@ -271,6 +271,29 @@ def _load_config_from_db(tenant_id: str) -> ContextBuilderConfig:
 # ---------------------------------------------------------------------------
 
 
+def _has_execution_payload_in_messages(messages) -> bool:
+    """Return True when any assistant message embeds an EXECUTION_PAYLOAD block.
+
+    Used to detect journeys created via external API (create_journey) where a
+    plan has been generated and shown in the conversation but was never formally
+    attached to Temporal state via attach_plan(), leaving wf.plan=None even
+    though a real plan exists in the conversation context.
+    """
+    for msg in (messages or []):
+        if getattr(msg, "role", None) != "assistant":
+            continue
+        content = getattr(msg, "content", None) or ""
+        if isinstance(content, list):
+            content = " ".join(
+                block.get("text", "")
+                for block in content
+                if isinstance(block, dict)
+            )
+        if "<!-- EXECUTION_PAYLOAD" in content:
+            return True
+    return False
+
+
 def detect_journey_phase(
     *,
     is_first_turn: bool,
@@ -349,6 +372,19 @@ def detect_journey_phase(
                 "plan already exists even though plan field is None)",
                 workflow.id,
                 workflow.state.value,
+            )
+            return JourneyPhase.REFINED_JOURNEY
+        # Journey created via external create_journey API: the plan was generated
+        # and shown in the conversation (EXECUTION_PAYLOAD comment present) but
+        # attach_plan() was never called so wf.plan is still None in Temporal.
+        # Treat as REFINED_JOURNEY to avoid triggering Method One retrieval and
+        # to allow the LLM to modify the existing plan correctly.
+        if messages and _has_execution_payload_in_messages(messages):
+            logger.info(
+                "[PHASE_DETECT] → REFINED_JOURNEY (workflow=%s — EXECUTION_PAYLOAD "
+                "found in conversation messages; plan shown but wf.plan is None in "
+                "Temporal state, likely created via external API)",
+                "None" if workflow is None else workflow.id,
             )
             return JourneyPhase.REFINED_JOURNEY
         logger.info(

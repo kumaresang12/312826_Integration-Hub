@@ -4165,6 +4165,34 @@ class JourneyBuilderService:
                         _approval_wf_id,
                     )
 
+                # ── Replan mode: modify with EXECUTION_PAYLOAD in THINKING state ──
+                # When a journey is created via the external create_journey API (not
+                # through the /stream flow), the workflow stays in THINKING state with
+                # wf.plan=None even after a plan is shown in the conversation.  The
+                # normal approval gate (which sets _replan_mode=True) only fires for
+                # PLAN_READY/APPROVED states, so we must detect this case explicitly.
+                # Without _replan_mode=True the LLM receives 21 MCP tools, causing
+                # 4+ minutes of unnecessary latency for a simple plan modification.
+                if (
+                    not _replan_mode
+                    and not _context_gather_modify
+                    and _unified_routing is not None
+                    and _unified_routing.is_modify
+                    and _approval_wf_state == WorkflowState.THINKING
+                    and any(
+                        "<!-- EXECUTION_PAYLOAD" in (getattr(_m, "content", "") or "")
+                        for _m in request.messages
+                        if getattr(_m, "role", None) == "assistant"
+                    )
+                ):
+                    _replan_mode = True
+                    logger.info(
+                        "[PLANNING] Workflow %s — modify intent with EXECUTION_PAYLOAD "
+                        "in THINKING state (external API journey) — enabling replan mode "
+                        "to suppress MCP tools",
+                        _approval_wf_id,
+                    )
+
                 # ── Guard: PLAN_READY + unrecognised message ────────────────────────
                 # If the unified routing classified the intent as a planning action
                 # (approve, modify, review) and the approval gate already handled it,
