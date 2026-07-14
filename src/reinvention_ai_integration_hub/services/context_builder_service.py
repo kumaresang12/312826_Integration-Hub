@@ -2370,10 +2370,6 @@ class ContextBuilderService:
             "not enough information",
             "cannot answer",
             "unable to answer",
-            # Genwiz ACN OpenAI search returns confidence scores in the result text.
-            # A 0% confidence indicates the index has no useful answer.
-            "(confidence:0%)",
-            "source:none (confidence:0%)",
         )
         return any(phrase in _lower for phrase in _gap_phrases)
 
@@ -2515,6 +2511,13 @@ class ContextBuilderService:
             )
 
     _GENWIZ_CONFIDENCE_RE = re.compile(r"\(Confidence:(\d+)%\)", re.IGNORECASE)
+    # Matches the trailing "Source:XXX (Confidence:N%)" annotation the Genwiz API
+    # appends to every result — including valid responses where the data came from
+    # a live DB query rather than a stored document (Source:None, Confidence:0%).
+    # Stripping it prevents false knowledge-gap detection.
+    _GENWIZ_SOURCE_SUFFIX_RE = re.compile(
+        r"\n?Source:[^\n]*\(Confidence:\d+%\)\s*$", re.IGNORECASE
+    )
 
     async def _retrieve_from_genwiz(
         self,
@@ -2592,12 +2595,22 @@ class ContextBuilderService:
                 confidence = int(match.group(1)) if match else 100
                 chunks.append({"chunk_text": text, "similarity_percentage": confidence})
 
-            # Use first result as llm_response so _is_knowledge_gap_response
-            # and the existing ask-mode priority logic can inspect it.
-            llm_response = results[0] if results else None
+            # Strip the trailing "Source:XXX (Confidence:N%)" annotation before
+            # using the first result as llm_response.  The API always appends this
+            # suffix — even for valid, substantive answers (Confidence:0% means the
+            # data came from a DB lookup, NOT that the answer is a knowledge gap).
+            # After stripping, an empty or blank response signals a real gap.
+            first_result_clean: str | None = None
+            if results:
+                first_result_clean = self._GENWIZ_SOURCE_SUFFIX_RE.sub("", results[0]).strip()
+                if not first_result_clean:
+                    first_result_clean = None  # triggers gap path
 
             logger.info(
-                "[GENWIZ] '%s' returned %d result(s)", source.name, len(chunks)
+                "[GENWIZ] '%s' returned %d result(s), llm_response_len=%s",
+                source.name,
+                len(chunks),
+                len(first_result_clean) if first_result_clean else 0,
             )
             return RetrievedContext(
                 source_name=source.name,
@@ -2605,7 +2618,7 @@ class ContextBuilderService:
                 chunks=chunks,
                 total_results=len(chunks),
                 search_query=search_query,
-                llm_response=llm_response,
+                llm_response=first_result_clean,
             )
 
         except asyncio.TimeoutError:

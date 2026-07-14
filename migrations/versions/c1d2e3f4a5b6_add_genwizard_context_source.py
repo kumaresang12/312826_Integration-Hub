@@ -12,7 +12,6 @@ context-builder config.  No schema changes required — the
 Env vars required at migration time:
   GENWIZ_SEARCH_URL  — full Genwizard ACN OpenAI search endpoint URL
   GENWIZ_AUTH_URL    — Genwizard auth token endpoint URL
-  GENWIZ_INDEX       — Genwizard index / collection name (e.g. doc_test)
   APP_ENV            — environment name (dev01 | demo01 | demo02 | uat01 | ...)
 """
 from __future__ import annotations

@@ -45,6 +45,10 @@ values:
   MARKETPLACE_BACKEND_CORE_KEYCLOAK_CLIENT_ID: "ssm:///${ENVIRONMENT}/riai/marketplace/keycloak/backend_client_id"
   MARKETPLACE_BACKEND_CORE_KEYCLOAK_CLIENT_SECRET: "ssm:///${ENVIRONMENT}/riai/marketplace/keycloak/backend_client_secret"
 
+  #genwiz details
+  GENWIZ_USERNAME: "ssm:///${ENVIRONMENT}/riai/integration_hub/genwiz/username"
+  GENWIZ_PASSWORD: "ssm:///${ENVIRONMENT}/riai/integration_hub/genwiz/password"
+
   LITELLM_PROXY_URL: "ssm:///${ENVIRONMENT}/riai/litellm/url"
   LITELLM_API_KEY: "ssm:///${ENVIRONMENT}/riai/litellm/master_key"
   REDIS_URL: "ssm:///${ENVIRONMENT}/riai/redis/url"

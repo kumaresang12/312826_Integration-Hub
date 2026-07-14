@@ -21,7 +21,7 @@
                 "enterprise_memory": {
                     "base_url": "${GENWIZ_SEARCH_URL}",
                     "tenant_id": "emtenant1",
-                    "classification_context": "${GENWIZ_INDEX}",
+                    "classification_context": "ticket_data",
                     "genwiz_retrieval": true,
                     "genwiz_auth_token_url": "${GENWIZ_AUTH_URL}",
                     "genwiz_auth_username_env_var": "GENWIZ_USERNAME",
