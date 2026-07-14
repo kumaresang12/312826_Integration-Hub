@@ -22,8 +22,10 @@ import json
 import logging
 import os
 import re
+import time
 import uuid
 from collections import OrderedDict
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Optional
 from urllib.parse import urlparse
@@ -451,6 +453,10 @@ class ContextBuilderService:
         # Shared aiohttp session reused across synthesis LLM calls (avoids
         # per-call TCP handshake overhead).
         self._aiohttp_session: aiohttp.ClientSession | None = None
+        # Genwiz token cache: maps auth_token_url -> (token, expires_at_epoch).
+        # Tokens are re-fetched automatically when expired (60s safety buffer).
+        self._genwiz_token_cache: dict[str, tuple[str, float]] = {}
+        self._genwiz_token_lock = asyncio.Lock()
 
     async def _get_aiohttp_session(self) -> aiohttp.ClientSession:
         """Return the shared aiohttp session, creating it lazily if needed."""
@@ -2416,6 +2422,229 @@ class ContextBuilderService:
 
     # -- single-source retrieval ---------------------------------------------
 
+    # -- Genwizard ACN OpenAI retrieval helpers -----------------------------
+
+    async def _genwiz_fetch_token(
+        self,
+        auth_token_url: str,
+        username_env_var: str,
+        password_env_var: str,
+    ) -> str:
+        """Fetch a fresh Genwiz apiToken from the auth endpoint.
+
+        Credentials are read from environment variables at call time and
+        never stored.  The returned token is cached by the caller.
+        """
+        username = os.environ.get(username_env_var, "")
+        password = os.environ.get(password_env_var, "")
+        if not username or not password:
+            raise RuntimeError(
+                f"[GENWIZ] Credentials not set — expected env vars "
+                f"{username_env_var!r} and {password_env_var!r}."
+            )
+        payload = {"username": username, "password": password}
+        logger.info("[GENWIZ] Fetching token from %s", auth_token_url)
+        async with aiohttp.ClientSession() as session:
+            async with session.post(
+                auth_token_url,
+                json=payload,
+                headers={"Content-Type": "application/json"},
+                allow_redirects=True,
+                timeout=aiohttp.ClientTimeout(total=30),
+            ) as resp:
+                if resp.status != 200:
+                    body = await resp.text()
+                    raise RuntimeError(
+                        f"[GENWIZ] Auth API returned HTTP {resp.status}: {body[:300]}"
+                    )
+                data = await resp.json()
+
+        raw_token = data.get("token")
+        if not raw_token:
+            raise RuntimeError(
+                f"[GENWIZ] Auth response missing 'token' field: {str(data)[:200]}"
+            )
+        expiration_str = data.get("expirationDate", "")
+        try:
+            # Format: DD-MM-YYYYTHH:MM:SSZ  (day-first, Z suffix = UTC)
+            expiry_dt = datetime.strptime(expiration_str, "%d-%m-%YT%H:%M:%SZ").replace(
+                tzinfo=timezone.utc
+            )
+            expires_at = expiry_dt.timestamp() - 60  # 60 s safety buffer
+        except (ValueError, TypeError):
+            logger.warning(
+                "[GENWIZ] Could not parse expirationDate %r — using 50-min TTL fallback",
+                expiration_str,
+            )
+            expires_at = time.time() + 3000  # 50 min fallback TTL
+
+        self._genwiz_token_cache[auth_token_url] = (raw_token, expires_at)
+        logger.info(
+            "[GENWIZ] Token fetched and cached (expires ~%s UTC)",
+            datetime.fromtimestamp(expires_at, tz=timezone.utc).isoformat(),
+        )
+        return raw_token
+
+    async def _genwiz_get_token(self, em: "EnterpriseMemorySourceConfig") -> str:
+        """Return a valid Genwiz apiToken, re-fetching if expired."""
+        auth_url = em.genwiz_auth_token_url
+        if not auth_url:
+            raise RuntimeError(
+                "[GENWIZ] genwiz_auth_token_url is not configured for this source."
+            )
+        cached = self._genwiz_token_cache.get(auth_url)
+        if cached:
+            token, expires_at = cached
+            if time.time() < expires_at:
+                return token
+        async with self._genwiz_token_lock:
+            # Double-check after acquiring lock (another coroutine may have refreshed)
+            cached = self._genwiz_token_cache.get(auth_url)
+            if cached:
+                token, expires_at = cached
+                if time.time() < expires_at:
+                    return token
+            return await self._genwiz_fetch_token(
+                auth_url,
+                em.genwiz_auth_username_env_var,
+                em.genwiz_auth_password_env_var,
+            )
+
+    _GENWIZ_CONFIDENCE_RE = re.compile(r"\(Confidence:(\d+)%\)", re.IGNORECASE)
+    # Matches the trailing "Source:XXX (Confidence:N%)" annotation the Genwiz API
+    # appends to every result — including valid responses where the data came from
+    # a live DB query rather than a stored document (Source:None, Confidence:0%).
+    # Stripping it prevents false knowledge-gap detection.
+    _GENWIZ_SOURCE_SUFFIX_RE = re.compile(
+        r"\n?Source:[^\n]*\(Confidence:\d+%\)\s*$", re.IGNORECASE
+    )
+
+    async def _retrieve_from_genwiz(
+        self,
+        source: "ContextSourceConfig",
+        search_query: str,
+    ) -> "RetrievedContext":
+        """Call the Genwizard ACN OpenAI search endpoint.
+
+        Endpoint: POST {em.base_url}
+        Auth: apiToken header obtained via username/password token exchange.
+        Request: { "question": search_query, "index": em.classification_context }
+        Response: { "result": [...], "followup_questions": [...], "filter_suggestions": {...} }
+
+        The ``result`` array items are mapped to the standard chunk format so
+        the rest of the context builder pipeline (formatting, gap detection,
+        similarity checks) works without modification.
+        """
+        em = source.enterprise_memory
+        try:
+            api_token = await self._genwiz_get_token(em)
+        except Exception as exc:
+            logger.error("[GENWIZ] Token acquisition failed for '%s': %s", source.name, exc)
+            return RetrievedContext(
+                source_name=source.name,
+                classification_context=em.classification_context,
+                search_query=search_query,
+                error=str(exc),
+            )
+
+        url = em.base_url
+        payload = {"question": search_query, "index": em.classification_context}
+        headers = {
+            "Content-Type": "application/json",
+            "apiToken": api_token,
+        }
+        logger.info(
+            "[GENWIZ] Calling search API — url=%s, index=%s, query=%s",
+            url,
+            em.classification_context,
+            search_query[:300],
+        )
+        try:
+            async with aiohttp.ClientSession() as session:
+                async with session.post(
+                    url,
+                    json=payload,
+                    headers=headers,
+                    allow_redirects=True,
+                    timeout=aiohttp.ClientTimeout(total=em.timeout),
+                ) as resp:
+                    if resp.status != 200:
+                        body = await resp.text()
+                        logger.error(
+                            "[GENWIZ] Search API error for '%s': %d — %s",
+                            source.name,
+                            resp.status,
+                            body[:300],
+                        )
+                        return RetrievedContext(
+                            source_name=source.name,
+                            classification_context=em.classification_context,
+                            search_query=search_query,
+                            error=f"HTTP {resp.status}",
+                        )
+                    data = await resp.json()
+
+            results: list[str] = data.get("result", [])
+            if not isinstance(results, list):
+                results = [str(results)]
+
+            chunks: list[dict] = []
+            for item in results:
+                text = str(item)
+                match = self._GENWIZ_CONFIDENCE_RE.search(text)
+                confidence = int(match.group(1)) if match else 100
+                chunks.append({"chunk_text": text, "similarity_percentage": confidence})
+
+            # Strip the trailing "Source:XXX (Confidence:N%)" annotation before
+            # using the first result as llm_response.  The API always appends this
+            # suffix — even for valid, substantive answers (Confidence:0% means the
+            # data came from a DB lookup, NOT that the answer is a knowledge gap).
+            # After stripping, an empty or blank response signals a real gap.
+            first_result_clean: str | None = None
+            if results:
+                first_result_clean = self._GENWIZ_SOURCE_SUFFIX_RE.sub("", results[0]).strip()
+                if not first_result_clean:
+                    first_result_clean = None  # triggers gap path
+
+            logger.info(
+                "[GENWIZ] '%s' returned %d result(s), llm_response_len=%s",
+                source.name,
+                len(chunks),
+                len(first_result_clean) if first_result_clean else 0,
+            )
+            return RetrievedContext(
+                source_name=source.name,
+                classification_context=em.classification_context,
+                chunks=chunks,
+                total_results=len(chunks),
+                search_query=search_query,
+                llm_response=first_result_clean,
+            )
+
+        except asyncio.TimeoutError:
+            logger.error("[GENWIZ] Timeout calling search API for '%s'", source.name)
+            return RetrievedContext(
+                source_name=source.name,
+                classification_context=em.classification_context,
+                search_query=search_query,
+                error="timeout",
+            )
+        except Exception as exc:
+            logger.error(
+                "[GENWIZ] Error calling search API for '%s': %s",
+                source.name,
+                exc,
+                exc_info=True,
+            )
+            return RetrievedContext(
+                source_name=source.name,
+                classification_context=em.classification_context,
+                search_query=search_query,
+                error=str(exc),
+            )
+
+    # -- Enterprise Memory retrieval ----------------------------------------
+
     async def _retrieve_from_source(
         self,
         source: ContextSourceConfig,
@@ -2435,6 +2664,12 @@ class ContextBuilderService:
         When *source_id* is provided (mapped from project_id) it is also included.
         """
         em = source.enterprise_memory
+
+        # Genwiz ACN OpenAI search — completely different endpoint and auth;
+        # short-circuit before the standard EM path.
+        if em.genwiz_retrieval:
+            return await self._retrieve_from_genwiz(source, search_query)
+
         url = f"{em.base_url.rstrip('/')}/v1/retrieval"
 
         # Validate optional headers before sending to EM
