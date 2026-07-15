@@ -28,7 +28,7 @@
           "genwiz_auth_password_env_var": "GENWIZ_PASSWORD",
           "similarity_percentage": 0,
           "chunk_limit": 5,
-          "timeout": 30
+          "timeout": 120
         }
       },
       {
