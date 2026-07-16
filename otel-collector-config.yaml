@@ -7,12 +7,15 @@ receivers:
         endpoint: 0.0.0.0:4318
 
 exporters:
-  # Reach SigNoz collector via the host-mapped port (24317→4317).
-  # Cannot use 'signoz-otel-collector:4317' directly — different Docker network.
+  # Reach HyperDX ClickStack collector via host-mapped port (14317→4317).
+  # 24317 is occupied by Colima's SSH multiplexer on this machine.
+  # Authorization key is the HyperDX team ingestion key (Team Settings → API & Agents).
   otlp:
-    endpoint: host.docker.internal:24317
+    endpoint: host.docker.internal:14317
     tls:
       insecure: true
+    headers:
+      Authorization: "501707dc-3383-404e-961a-9be78a62ac9c"
 
   logging:
     loglevel: info
