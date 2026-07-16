@@ -12,7 +12,6 @@ CREATE TABLE IF NOT EXISTS ih_tenant_configs (
     tenant_id VARCHAR(100) PRIMARY KEY,           -- Unique ID like "ihtenant1"
     tenant_name VARCHAR(255) NOT NULL,            -- Display name
     litellm_proxy_url VARCHAR(500) NOT NULL,      -- LiteLLM proxy endpoint
-    litellm_api_key VARCHAR(255) NOT NULL,        -- API key for auth
     llm_cache_config JSONB,                        -- Single JSON object for all LLM cache settings
     mcp_server_urls TEXT NOT NULL,                -- Comma-separated MCP URLs
     enable_fallback_agent BOOLEAN DEFAULT true,   -- Enable fallback agent for unmatched steps
@@ -40,7 +39,6 @@ CREATE INDEX IF NOT EXISTS idx_tenant_configs_tenant_id
 COMMENT ON TABLE ih_tenant_configs IS 'Tenant configuration including LiteLLM proxy URLs and API keys';
 COMMENT ON COLUMN ih_tenant_configs.tenant_id IS 'Unique identifier for the tenant';
 COMMENT ON COLUMN ih_tenant_configs.litellm_proxy_url IS 'Base URL of the LiteLLM proxy server';
-COMMENT ON COLUMN ih_tenant_configs.litellm_api_key IS 'API key for authenticating with LiteLLM proxy';
 COMMENT ON COLUMN ih_tenant_configs.llm_cache_config IS 'Single JSON object containing tenant LLM cache settings';
 COMMENT ON COLUMN ih_tenant_configs.mcp_server_urls IS 'JSON array of MCP server URLs (e.g., ["http://mcp1:8080", "http://mcp2:8080"])';
 COMMENT ON COLUMN ih_tenant_configs.enable_fallback_agent IS 'Whether to enable automatic fallback to universal agent when matching fails';

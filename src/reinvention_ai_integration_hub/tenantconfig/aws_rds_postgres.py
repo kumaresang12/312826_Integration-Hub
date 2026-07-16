@@ -8,6 +8,7 @@ from typing import Optional, List
 from datetime import datetime
 import json
 import logging
+import os
 
 from tenantconfig.adapter import DatabaseAdapter
 from tenantconfig.database import TenantConfigTable, SessionLocal
@@ -85,7 +86,7 @@ class AWSRDSPostgresAdapter(DatabaseAdapter):
                 tenant_id=tenant_record.tenant_id,
                 tenant_name=tenant_record.tenant_name,
                 litellm_proxy_url=tenant_record.litellm_proxy_url,
-                litellm_api_key=tenant_record.litellm_api_key,
+                litellm_api_key=os.getenv("LITELLM_API_KEY"),
                 llm_cache_config=llm_cache_config,
                 mcp_server_urls=mcp_server_urls,
                 mcp_allowed_tools=mcp_allowed_tools,
@@ -126,7 +127,6 @@ class AWSRDSPostgresAdapter(DatabaseAdapter):
                 tenant_id=tenant_config.tenant_id,
                 tenant_name=tenant_config.tenant_name,
                 litellm_proxy_url=tenant_config.litellm_proxy_url,
-                litellm_api_key=tenant_config.litellm_api_key,
                 llm_cache_config=(
                     tenant_config.llm_cache_config.model_dump(exclude_none=True)
                     if tenant_config.llm_cache_config is not None
@@ -177,7 +177,6 @@ class AWSRDSPostgresAdapter(DatabaseAdapter):
             # Update fields in AWS RDS
             tenant_record.tenant_name = tenant_config.tenant_name
             tenant_record.litellm_proxy_url = tenant_config.litellm_proxy_url
-            tenant_record.litellm_api_key = tenant_config.litellm_api_key
             tenant_record.llm_cache_config = (
                 tenant_config.llm_cache_config.model_dump(exclude_none=True)
                 if tenant_config.llm_cache_config is not None
