@@ -4167,6 +4167,34 @@ class JourneyBuilderService:
                         _approval_wf_id,
                     )
 
+                # ── Replan mode: modify with EXECUTION_PAYLOAD in THINKING state ──
+                # When a journey is created via the external create_journey API (not
+                # through the /stream flow), the workflow stays in THINKING state with
+                # wf.plan=None even after a plan is shown in the conversation.  The
+                # normal approval gate (which sets _replan_mode=True) only fires for
+                # PLAN_READY/APPROVED states, so we must detect this case explicitly.
+                # Without _replan_mode=True the LLM receives 21 MCP tools, causing
+                # 4+ minutes of unnecessary latency for a simple plan modification.
+                if (
+                    not _replan_mode
+                    and not _context_gather_modify
+                    and _unified_routing is not None
+                    and _unified_routing.is_modify
+                    and _approval_wf_state == WorkflowState.THINKING
+                    and any(
+                        "<!-- EXECUTION_PAYLOAD" in (getattr(_m, "content", "") or "")
+                        for _m in request.messages
+                        if getattr(_m, "role", None) == "assistant"
+                    )
+                ):
+                    _replan_mode = True
+                    logger.info(
+                        "[PLANNING] Workflow %s — modify intent with EXECUTION_PAYLOAD "
+                        "in THINKING state (external API journey) — enabling replan mode "
+                        "to suppress MCP tools",
+                        _approval_wf_id,
+                    )
+
                 # ── Guard: PLAN_READY + unrecognised message ────────────────────────
                 # If the unified routing classified the intent as a planning action
                 # (approve, modify, review) and the approval gate already handled it,
@@ -5164,6 +5192,7 @@ class JourneyBuilderService:
                 # None — fall back to SKILL_SET to determine eligibility.
                 _skip_retrieval_forward_eng = False
                 _skip_retrieval_reverse_eng = False
+                _journey_subtype: str | None = None
                 _active_skill = getattr(request, "active_skill", None)
                 _is_journey_builder_flow = (
                     _active_skill == "nond_journey_builder"
@@ -5309,6 +5338,7 @@ class JourneyBuilderService:
                                     "has_sa_plan": _context_result.has_sa_plan,
                                     "selected_sa": _context_result.selected_sa,
                                     "method_one_retrieval": True,
+                                    "journey_subtype": _journey_subtype,
                                 },
                                 token=subject_token,
                             )
@@ -5378,6 +5408,7 @@ class JourneyBuilderService:
                                     "has_sa_plan": False,
                                     "selected_sa": None,
                                     "method_one_retrieval": False,
+                                    "journey_subtype": _journey_subtype,
                                 },
                                 token=subject_token,
                             )
@@ -5958,8 +5989,26 @@ class JourneyBuilderService:
                     # Build matching flags from journey subtype classification.
                     # Code Builder and Deployer agents are only eligible for
                     # forward-engineering journeys.
+                    # On subsequent turns (non-INDICATIVE_JOURNEY), the current-turn
+                    # classification does not run, so fall back to the value persisted
+                    # in indicative_context from the first turn.
+                    _from_indicative_ctx = (
+                        not _skip_retrieval_forward_eng
+                        and _prefetched_indicative_ctx is not None
+                        and _prefetched_indicative_ctx.get("journey_subtype") == "forward_eng"
+                    )
+                    _is_fwd_eng = _skip_retrieval_forward_eng or _from_indicative_ctx
+                    logger.info(
+                        "[AGENT_MATCHING] is_forward_eng=%s — "
+                        "current_turn_classification=%s, from_indicative_ctx=%s "
+                        "(persisted_journey_subtype=%s)",
+                        _is_fwd_eng,
+                        _skip_retrieval_forward_eng,
+                        _from_indicative_ctx,
+                        (_prefetched_indicative_ctx or {}).get("journey_subtype"),
+                    )
                     _matching_flags = {
-                        "is_forward_eng": _skip_retrieval_forward_eng,
+                        "is_forward_eng": _is_fwd_eng,
                     }
                     return await self._plan_parser.run_agent_matching_and_embed(
                         plan_steps=plan_steps,

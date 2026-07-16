@@ -8,39 +8,57 @@ values:
   ENVIRONMENT: "env://ENVIRONMENT"
 
   # ── From SSM Parameter Store ──────────────────────────────────────
-  ENVIRONMENT_URL:          "ssm:///${ENVIRONMENT}/riai/environment/base_url"
-  DOMAIN_NAME:              "ssm:///${ENVIRONMENT}/riai/environment/domain_name"
-  SUBDOMAIN_NAME:           "ssm:///${ENVIRONMENT}/riai/environment/subdomain_name"
-  APP_ENV:                  "ssm:///${ENVIRONMENT}/riai/environment/name"
+  ENVIRONMENT_URL: "ssm:///${ENVIRONMENT}/riai/environment/base_url"
+  DOMAIN_NAME: "ssm:///${ENVIRONMENT}/riai/environment/domain_name"
+  SUBDOMAIN_NAME: "ssm:///${ENVIRONMENT}/riai/environment/subdomain_name"
+  APP_ENV: "ssm:///${ENVIRONMENT}/riai/environment/name"
 
-  KEYCLOAK_URL:             "ssm:///${ENVIRONMENT}/riai/integration_hub/keycloak/url"
-  KEYCLOAK_REALM:           "ssm:///${ENVIRONMENT}/riai/integration_hub/keycloak/realm"
-  REDIRECT_URI:             "ssm:///${ENVIRONMENT}/riai/integration_hub/external_url"
+  KEYCLOAK_URL: "ssm:///${ENVIRONMENT}/riai/integration_hub/keycloak/url"
+  KEYCLOAK_REALM: "ssm:///${ENVIRONMENT}/riai/integration_hub/keycloak/realm"
+  REDIRECT_URI: "ssm:///${ENVIRONMENT}/riai/integration_hub/external_url"
   POST_LOGOUT_REDIRECT_URI: "ssm:///${ENVIRONMENT}/riai/integration_hub/external_url"
 
-  POSTGRES_HOST:     "ssm:///${ENVIRONMENT}/riai/aurora/cluster_endpoint"
-  POSTGRES_DB:       "ssm:///${ENVIRONMENT}/riai/aurora/database_name"
-  POSTGRES_USER:     "ssm:///${ENVIRONMENT}/riai/aurora/master_username"
+  POSTGRES_HOST: "ssm:///${ENVIRONMENT}/riai/aurora/cluster_endpoint"
+  POSTGRES_DB: "ssm:///${ENVIRONMENT}/riai/aurora/database_name"
+  POSTGRES_USER: "ssm:///${ENVIRONMENT}/riai/aurora/master_username"
   POSTGRES_PASSWORD: "ssm:///${ENVIRONMENT}/riai/aurora/master_password"
-  POSTGRES_PORT:     "ssm:///${ENVIRONMENT}/riai/aurora/port"
+  POSTGRES_PORT: "ssm:///${ENVIRONMENT}/riai/aurora/port"
 
   IH_TENANT_ID: "ssm:///${ENVIRONMENT}/riai/integration_hub/tenant_id"
   EM_TENANT_ID: "ssm:///${ENVIRONMENT}/riai/enterprise_memory/tenant_id"
 
-  TOOLS_REGION:      "ssm:///${ENVIRONMENT}/riai/tools/region"
+  TOOLS_REGION: "ssm:///${ENVIRONMENT}/riai/tools/region"
   TOOLS_SERVICE_URL: "ssm:///${ENVIRONMENT}/riai/tools/service_url"
 
-  TEMPORAL_ADDRESS:   "ssm:///${ENVIRONMENT}/riai/temporal/host"
+  TEMPORAL_ADDRESS: "ssm:///${ENVIRONMENT}/riai/temporal/host"
   TEMPORAL_NAMESPACE: "ssm:///${ENVIRONMENT}/riai/temporal/namespace"
 
-  KEYCLOAK_CLIENT_ID:       "ssm:///${ENVIRONMENT}/riai/canvas/keycloak/backend_client_id"
-  KEYCLOAK_TOKEN_AUDIENCE:  "ssm:///${ENVIRONMENT}/riai/integration_hub/keycloak/backend_client_id"
+  KEYCLOAK_CLIENT_ID: "ssm:///${ENVIRONMENT}/riai/canvas/keycloak/backend_client_id"
+  KEYCLOAK_TOKEN_AUDIENCE: "ssm:///${ENVIRONMENT}/riai/integration_hub/keycloak/backend_client_id"
   TOKEN_EXCHANGE_AUDIENCES: "ssm:///${ENVIRONMENT}/riai/enterprise_memory/keycloak/backend_client_id"
-  KEYCLOAK_CLIENT_SECRET:   "ssm:///${ENVIRONMENT}/riai/canvas/keycloak/backend_client_secret"
+  KEYCLOAK_CLIENT_SECRET: "ssm:///${ENVIRONMENT}/riai/canvas/keycloak/backend_client_secret"
+
+  # Per-caller OBO credentials — keyed by azp (hyphens → underscores, uppercase = env prefix)
+  # Canvas paths reuse the existing SSM parameters; marketplace paths must be provisioned by DevOps.
+  CANVAS_BACKEND_CORE_KEYCLOAK_CLIENT_ID: "ssm:///${ENVIRONMENT}/riai/canvas/keycloak/backend_client_id"
+  CANVAS_BACKEND_CORE_KEYCLOAK_CLIENT_SECRET: "ssm:///${ENVIRONMENT}/riai/canvas/keycloak/backend_client_secret"
+  MARKETPLACE_BACKEND_CORE_KEYCLOAK_CLIENT_ID: "ssm:///${ENVIRONMENT}/riai/integration_hub/keycloak/backend_client_id"
+  MARKETPLACE_BACKEND_CORE_KEYCLOAK_CLIENT_SECRET: "ssm:///${ENVIRONMENT}/riai/integration_hub/keycloak/backend_client_secret"
+
+  #genwiz details
+  GENWIZ_USERNAME: "ssm:///${ENVIRONMENT}/riai/integration_hub/genwiz/username"
+  GENWIZ_PASSWORD: "ssm:///${ENVIRONMENT}/riai/integration_hub/genwiz/password"
 
   LITELLM_PROXY_URL: "ssm:///${ENVIRONMENT}/riai/litellm/url"
-  LITELLM_API_KEY:   "ssm:///${ENVIRONMENT}/riai/litellm/master_key"
-  REDIS_URL:         "ssm:///${ENVIRONMENT}/riai/redis/url"
+  LITELLM_API_KEY: "ssm:///${ENVIRONMENT}/riai/litellm/master_key"
+  REDIS_URL: "ssm:///${ENVIRONMENT}/riai/redis/url"
+
+  # MinIO
+  MINIO_ENDPOINT: "ssm:///${ENVIRONMENT}/riai/minio/endpoint"
+  MINIO_EXTERNAL_ENDPOINT: "ssm:///${ENVIRONMENT}/riai/minio/api_subdomain"
+  MINIO_REGION: "ssm:///${ENVIRONMENT}/riai/environment/aws_region"
+  MINIO_ACCESS_KEY: "ssm:///${ENVIRONMENT}/riai/minio/access_key"
+  MINIO_SECRET_KEY: "ssm:///${ENVIRONMENT}/riai/minio/secret_key"
 
 # Optional: suggested values for local development
 localDefaults:

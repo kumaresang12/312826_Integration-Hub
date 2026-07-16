@@ -12,7 +12,6 @@ CREATE TABLE IF NOT EXISTS ih_tenant_configs (
     tenant_id VARCHAR(100) PRIMARY KEY,           -- Unique ID like "ihtenant1"
     tenant_name VARCHAR(255) NOT NULL,            -- Display name
     litellm_proxy_url VARCHAR(500) NOT NULL,      -- LiteLLM proxy endpoint
-    litellm_api_key VARCHAR(255) NOT NULL,        -- API key for auth
     llm_cache_config JSONB,                        -- Single JSON object for all LLM cache settings
     mcp_server_urls TEXT NOT NULL,                -- Comma-separated MCP URLs
     enable_fallback_agent BOOLEAN DEFAULT true,   -- Enable fallback agent for unmatched steps
@@ -40,7 +39,6 @@ CREATE INDEX IF NOT EXISTS idx_tenant_configs_tenant_id
 COMMENT ON TABLE ih_tenant_configs IS 'Tenant configuration including LiteLLM proxy URLs and API keys';
 COMMENT ON COLUMN ih_tenant_configs.tenant_id IS 'Unique identifier for the tenant';
 COMMENT ON COLUMN ih_tenant_configs.litellm_proxy_url IS 'Base URL of the LiteLLM proxy server';
-COMMENT ON COLUMN ih_tenant_configs.litellm_api_key IS 'API key for authenticating with LiteLLM proxy';
 COMMENT ON COLUMN ih_tenant_configs.llm_cache_config IS 'Single JSON object containing tenant LLM cache settings';
 COMMENT ON COLUMN ih_tenant_configs.mcp_server_urls IS 'JSON array of MCP server URLs (e.g., ["http://mcp1:8080", "http://mcp2:8080"])';
 COMMENT ON COLUMN ih_tenant_configs.enable_fallback_agent IS 'Whether to enable automatic fallback to universal agent when matching fails';
@@ -141,4 +139,48 @@ COMMENT ON COLUMN agent_registry.last_executed_at IS 'Timestamp of last executio
 COMMENT ON COLUMN agent_registry.supported_input_modes IS 'Array of supported input modes (text, image, audio, video)';
 COMMENT ON COLUMN agent_registry.supported_output_modes IS 'Array of supported output modes (text, image, audio, video)';
 
+-- ============================================================================
+-- Context Builder configuration (tenant-level settings)
+-- One row per tenant. The ordered retrieval sources live in
+-- ih_context_builder_sources so they can be toggled/reordered independently.
+-- ============================================================================
+CREATE TABLE IF NOT EXISTS ih_context_builder_configs (
+    tenant_id VARCHAR PRIMARY KEY,                 -- Tenant this config belongs to
+    enabled BOOLEAN NOT NULL DEFAULT true,         -- Global Context Builder kill-switch
+    retrieval_strategy VARCHAR NOT NULL DEFAULT 'priority', -- priority | union | sequential_fallback
+    max_context_chars INTEGER NOT NULL DEFAULT 30000,       -- Hard cap on injected context
+    fallback_to_llm_only BOOLEAN NOT NULL DEFAULT true,     -- Proceed without context on failure
+    retrieval_triggers JSONB,                      -- Per-phase on/off map
+    project_context JSONB,                          -- Project-level context block
+    chat_context JSONB,                             -- Chat-level context block
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
 
+-- ============================================================================
+-- Context Builder retrieval sources (one row per source)
+-- ============================================================================
+CREATE TABLE IF NOT EXISTS ih_context_builder_sources (
+    id VARCHAR PRIMARY KEY,                         -- Unique source row id (uuid)
+    tenant_id VARCHAR NOT NULL,                     -- Tenant grouping
+    name VARCHAR NOT NULL,                          -- Source name (method1, arc, sap_delivery)
+    enabled BOOLEAN NOT NULL DEFAULT true,          -- Toggle this source alone
+    priority INTEGER NOT NULL DEFAULT 1,            -- Lower = higher priority
+    ask_mode BOOLEAN NOT NULL DEFAULT false,        -- Ask Mode only source
+    event_source VARCHAR,                           -- SSE journey_source label (SAP, ARC)
+    requires_synthesis BOOLEAN NOT NULL DEFAULT false, -- Append synthesizer instructions
+    applicable_phases TEXT[],                       -- Journey phases this source applies to
+    enterprise_memory JSONB NOT NULL,               -- EM connection descriptor
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT uq_ctx_builder_source_tenant_name UNIQUE (tenant_id, name)
+);
+
+-- Index for tenant-based lookup + priority ordering
+CREATE INDEX IF NOT EXISTS idx_ctx_builder_sources_tenant_id
+    ON ih_context_builder_sources(tenant_id);
+
+-- Comments for documentation
+COMMENT ON TABLE ih_context_builder_configs IS 'Tenant-level Context Builder settings (one row per tenant)';
+COMMENT ON TABLE ih_context_builder_sources IS 'Ordered Context Builder retrieval sources (one row per source)';
+COMMENT ON COLUMN ih_context_builder_sources.enterprise_memory IS 'Self-contained Enterprise Memory connection descriptor (base_url, similarity_percentage, ${VAR} placeholders, etc.)';

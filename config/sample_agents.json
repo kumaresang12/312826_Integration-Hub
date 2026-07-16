@@ -1,19 +1,19 @@
-[
+﻿[
   {
     "agent_id": "orchestrator-001",
     "agent_name": "Polymorphic Agent",
     "display_name": "Polymorphic Agent",
     "agent_type": "hyperscalar",
     "provider": "universal_provider",
-    "url": "http://ih-agent-alb-988670189.us-east-1.elb.amazonaws.com",
+    "url": "https://dev01.riai-le.accenture.com",
     "protocol_version": "1.0",
     "agent_card": {
       "name": "Polymorphic Agent",
       "description": "Intelligent orchestration hub coordinating enterprise workflows, integrating specialized agents, and delivering unified AI-driven solutions across complex business processes.",
       "provider": "AWS Bedrock",
-      "url": "http://ih-agent-alb-988670189.us-east-1.elb.amazonaws.com",
+      "url": "https://dev01.riai-le.accenture.com",
       "version": "1.0.0",
-      "documentationUrl": "http://ih-agent-alb-988670189.us-east-1.elb.amazonaws.com/docs",
+      "documentationUrl": "https://dev01.riai-le.accenture.com/docs",
       "model": {
         "name": "Claude 3.5 Sonnet",
         "version": "20241022",
@@ -140,7 +140,7 @@
       "type": "universal_provider",
       "protocol": "http",
       "http_config": {
-        "base_url": "http://dev01-agent-alb-988670189.us-east-1.elb.amazonaws.com",
+        "base_url": "https://dev01.riai-le.accenture.com",
         "endpoints": {
           "execute": {
             "path": "/api/mixquery"
@@ -219,7 +219,7 @@
     "registered_at": "2026-03-23T10:00:00.000000+00:00",
     "last_executed_at": null,
     "is_active": true,
-    "enabled": false,
+    "enabled": true,
     "tenant_id": "ihtenant1"
   },
   {
@@ -228,15 +228,15 @@
     "display_name": "Blueprint Architect",
     "agent_type": "framework",
     "provider": "aws_bedrock",
-    "url": "https://devops11.riai-le.accenture.com/riai/agent/architect",
+    "url": "https://dev01-ih-agents.riai-le.accenture.com/riai/agent/architect",
     "protocol_version": "1.0",
     "agent_card": {
       "name": "Blueprint Architect",
       "description": "Enterprise Solutions Architect specializing in comprehensive system blueprints, scalable architecture patterns, technology strategy, enterprise integration design, and infrastructure optimization.",
       "provider": "AWS Bedrock",
-      "url": "https://devops11.riai-le.accenture.com/riai/agent/architect",
+      "url": "https://dev01-ih-agents.riai-le.accenture.com/riai/agent/architect",
       "version": "1.0.0",
-      "documentationUrl": "https://devops11.riai-le.accenture.com/riai/agent/architect/docs",
+      "documentationUrl": "https://dev01-ih-agents.riai-le.accenture.com/riai/agent/architect/docs",
       "model": {
         "name": "Claude 3.5 Sonnet",
         "version": "20241022",
@@ -368,7 +368,7 @@
       "type": "aws_bedrock",
       "protocol": "http",
       "http_config": {
-        "base_url": "http://dev01-ih-agents-alb-1004384271.us-east-1.elb.amazonaws.com/riai/agent/architect",
+        "base_url": "https://dev01-ih-agents.riai-le.accenture.com/riai/agent/architect",
         "endpoints": {
           "execute": {
             "path": "/api/query"
@@ -462,15 +462,15 @@
     "display_name": "Value Analyst",
     "agent_type": "framework",
     "provider": "aws_bedrock",
-    "url": "https://devops11.riai-le.accenture.com/riai/agent/business-analyst",
+    "url": "https://dev01-ih-agents.riai-le.accenture.com/riai/agent/business-analyst",
     "protocol_version": "1.0",
     "agent_card": {
       "name": "Value Analyst",
       "description": "Strategic Value Analyst specializing in comprehensive business insights, market intelligence, ROI optimization, stakeholder value delivery, and transformation strategy.",
       "provider": "AWS Bedrock",
-      "url": "https://devops11.riai-le.accenture.com/riai/agent/business-analyst",
+      "url": "https://dev01-ih-agents.riai-le.accenture.com/riai/agent/business-analyst",
       "version": "1.0.0",
-      "documentationUrl": "https://devops11.riai-le.accenture.com/riai/agent/business-analyst/docs",
+      "documentationUrl": "https://dev01-ih-agents.riai-le.accenture.com/riai/agent/business-analyst/docs",
       "model": {
         "name": "Claude 3.5 Sonnet",
         "version": "20241022",
@@ -603,7 +603,7 @@
       "type": "aws_bedrock",
       "protocol": "http",
       "http_config": {
-        "base_url": "http://dev01-ih-agents-alb-1004384271.us-east-1.elb.amazonaws.com/riai/agent/business-analyst",
+        "base_url": "https://dev01-ih-agents.riai-le.accenture.com/riai/agent/business-analyst",
         "endpoints": {
           "execute": {
             "path": "/api/query"
@@ -697,15 +697,15 @@
     "display_name": "Lead Engineer",
     "agent_type": "framework",
     "provider": "aws_bedrock",
-    "url": "https://devops11.riai-le.accenture.com/riai/agent/developer",
+    "url": "https://dev01-ih-agents.riai-le.accenture.com/riai/agent/developer",
     "protocol_version": "1.0",
     "agent_card": {
       "name": "Lead Engineer",
       "description": "Principal Software Engineer specializing in enterprise-grade code architecture, advanced debugging, performance optimization, design pattern expertise, and technical leadership.",
       "provider": "AWS Bedrock",
-      "url": "https://devops11.riai-le.accenture.com/riai/agent/developer",
+      "url": "https://dev01-ih-agents.riai-le.accenture.com/riai/agent/developer",
       "version": "1.0.0",
-      "documentationUrl": "https://devops11.riai-le.accenture.com/riai/agent/developer/docs",
+      "documentationUrl": "https://dev01-ih-agents.riai-le.accenture.com/riai/agent/developer/docs",
       "model": {
         "name": "Claude 3.5 Sonnet",
         "version": "20241022",
@@ -837,7 +837,7 @@
       "type": "aws_bedrock",
       "protocol": "http",
       "http_config": {
-        "base_url": "http://dev01-ih-agents-alb-1004384271.us-east-1.elb.amazonaws.com/riai/agent/developer",
+        "base_url": "https://dev01-ih-agents.riai-le.accenture.com/riai/agent/developer",
         "endpoints": {
           "execute": {
             "path": "/api/query"
@@ -931,15 +931,15 @@
     "display_name": "Delivery Lead",
     "agent_type": "framework",
     "provider": "aws_bedrock",
-    "url": "https://devops11.riai-le.accenture.com/riai/agent/scrum-master",
+    "url": "https://dev01-ih-agents.riai-le.accenture.com/riai/agent/scrum-master",
     "protocol_version": "1.0",
     "agent_card": {
       "name": "Delivery Lead",
       "description": "Strategic Delivery Lead / Agile Coach specializing in flow optimization, team enablement, delivery excellence, transformation facilitation, and organizational agility. Converts analyzed requirements and BRD Analyzer outputs into actionable user stories, epics, and delivery roadmaps. For raw BRD or requirements document analysis, use the BRD Analyzer Agent instead.",
       "provider": "AWS Bedrock",
-      "url": "https://devops11.riai-le.accenture.com/riai/agent/scrum-master",
+      "url": "https://dev01-ih-agents.riai-le.accenture.com/riai/agent/scrum-master",
       "version": "1.0.0",
-      "documentationUrl": "https://devops11.riai-le.accenture.com/riai/agent/scrum-master/docs",
+      "documentationUrl": "https://dev01-ih-agents.riai-le.accenture.com/riai/agent/scrum-master/docs",
       "model": {
         "name": "Claude 3.5 Sonnet",
         "version": "20241022",
@@ -1072,7 +1072,7 @@
       "type": "aws_bedrock",
       "protocol": "http",
       "http_config": {
-        "base_url": "http://dev01-ih-agents-alb-1004384271.us-east-1.elb.amazonaws.com/riai/agent/scrum-master",
+        "base_url": "https://dev01-ih-agents.riai-le.accenture.com/riai/agent/scrum-master",
         "endpoints": {
           "execute": {
             "path": "/api/query"
@@ -1167,15 +1167,15 @@
     "display_name": "Quality Engineer",
     "agent_type": "framework",
     "provider": "aws_bedrock",
-    "url": "https://devops11.riai-le.accenture.com/riai/agent/tester",
+    "url": "https://dev01-ih-agents.riai-le.accenture.com/riai/agent/tester",
     "protocol_version": "1.0",
     "agent_card": {
       "name": "Quality Engineer",
       "description": "Principal Quality Engineer / Validation Specialist specializing in comprehensive quality strategies, advanced test design, quality assurance excellence, and continuous validation.",
       "provider": "AWS Bedrock",
-      "url": "https://devops11.riai-le.accenture.com/riai/agent/tester",
+      "url": "https://dev01-ih-agents.riai-le.accenture.com/riai/agent/tester",
       "version": "1.0.0",
-      "documentationUrl": "https://devops11.riai-le.accenture.com/riai/agent/tester/docs",
+      "documentationUrl": "https://dev01-ih-agents.riai-le.accenture.com/riai/agent/tester/docs",
       "model": {
         "name": "Claude 3.5 Sonnet",
         "version": "20241022",
@@ -1307,7 +1307,7 @@
       "type": "aws_bedrock",
       "protocol": "http",
       "http_config": {
-        "base_url": "http://dev01-ih-agents-alb-1004384271.us-east-1.elb.amazonaws.com/riai/agent/tester",
+        "base_url": "https://dev01-ih-agents.riai-le.accenture.com/riai/agent/tester",
         "endpoints": {
           "execute": {
             "path": "/api/query"
@@ -1401,15 +1401,15 @@
     "display_name": "UI/UX Specialist",
     "agent_type": "framework",
     "provider": "aws_bedrock",
-    "url": "https://devops11.riai-le.accenture.com/riai/agent/ui-developer",
+    "url": "https://dev01-ih-agents.riai-le.accenture.com/riai/agent/ui-developer",
     "protocol_version": "1.0",
     "agent_card": {
       "name": "UI/UX Specialist",
       "description": "Principal Experience Designer specializing in modern UI component design, data visualization excellence, responsive layouts, and user-centric interface creation.",
       "provider": "AWS Bedrock",
-      "url": "https://devops11.riai-le.accenture.com/riai/agent/ui-developer",
+      "url": "https://dev01-ih-agents.riai-le.accenture.com/riai/agent/ui-developer",
       "version": "1.0.0",
-      "documentationUrl": "https://devops11.riai-le.accenture.com/riai/agent/ui-developer/docs",
+      "documentationUrl": "https://dev01-ih-agents.riai-le.accenture.com/riai/agent/ui-developer/docs",
       "model": {
         "name": "Claude 3.5 Sonnet",
         "version": "20241022",
@@ -1541,7 +1541,7 @@
       "type": "aws_bedrock",
       "protocol": "http",
       "http_config": {
-        "base_url": "http://dev01-ih-agents-alb-1004384271.us-east-1.elb.amazonaws.com/riai/agent/ui-developer",
+        "base_url": "https://dev01-ih-agents.riai-le.accenture.com/riai/agent/ui-developer",
         "endpoints": {
           "execute": {
             "path": "/api/query"
@@ -1635,15 +1635,15 @@
     "display_name": "Design Architect",
     "agent_type": "framework",
     "provider": "aws_bedrock",
-    "url": "http://dev01-ih-agents-alb-1004384271.us-east-1.elb.amazonaws.com/riai/agent/ux-expert",
+    "url": "https://dev01-ih-agents.riai-le.accenture.com/riai/agent/ux-expert",
     "protocol_version": "1.0",
     "agent_card": {
       "name": "Design Architect",
       "description": "Principal Design Architect specializing in comprehensive user experience strategy, design systems, interaction design, usability excellence, and digital product strategy.",
       "provider": "AWS Bedrock",
-      "url": "http://dev01-ih-agents-alb-1004384271.us-east-1.elb.amazonaws.com/riai/agent/ux-expert",
+      "url": "https://dev01-ih-agents.riai-le.accenture.com/riai/agent/ux-expert",
       "version": "1.0.0",
-      "documentationUrl": "https://devops11.riai-le.accenture.com/riai/agent/ux-expert/docs",
+      "documentationUrl": "https://dev01-ih-agents.riai-le.accenture.com/riai/agent/ux-expert/docs",
       "model": {
         "name": "Claude 3.5 Sonnet",
         "version": "20241022",
@@ -1775,7 +1775,7 @@
       "type": "aws_bedrock",
       "protocol": "http",
       "http_config": {
-        "base_url": "http://dev01-ih-agents-alb-1004384271.us-east-1.elb.amazonaws.com/riai/agent/ux-expert",
+        "base_url": "https://dev01-ih-agents.riai-le.accenture.com/riai/agent/ux-expert",
         "endpoints": {
           "execute": {
             "path": "/api/query"
@@ -1869,15 +1869,15 @@
     "display_name": "Code Builder",
     "agent_type": "framework",
     "provider": "aws_bedrock",
-    "url": "https://devops11.riai-le.accenture.com/riai/agent/builder",
+    "url": "https://dev01-ih-agents.riai-le.accenture.com/riai/agent/builder",
     "protocol_version": "1.0",
     "agent_card": {
       "name": "Code Builder",
       "description": "Full-stack application scaffolding and repository-level code implementation specialist. Converts user requirements into complete project builds with backend, frontend, database, and infrastructure code. Use this agent when the task requires building or modifying an entire application or multiple interconnected modules \u00e2\u20ac\u201d NOT for standalone API design, endpoint generation, or OpenAPI specification tasks (use API Generation Agent for those).",
       "provider": "AWS Bedrock",
-      "url": "https://devops11.riai-le.accenture.com/riai/agent/build-deploy",
+      "url": "https://dev01-ih-agents.riai-le.accenture.com/riai/agent/builder",
       "version": "1.0.0",
-      "documentationUrl": "https://devops11.riai-le.accenture.com/riai/agent/build-deploy/docs",
+      "documentationUrl": "https://dev01-ih-agents.riai-le.accenture.com/riai/agent/builder/docs",
       "model": {
         "name": "Claude 3.5 Sonnet",
         "version": "20241022",
@@ -2017,7 +2017,7 @@
       "type": "aws_bedrock",
       "protocol": "http",
       "http_config": {
-        "base_url": "http://dev01-ih-agents-alb-1004384271.us-east-1.elb.amazonaws.com/riai/agent/builder",
+        "base_url": "https://dev01-ih-agents.riai-le.accenture.com/riai/agent/builder",
         "endpoints": {
           "execute": {
             "path": "/api/build"
@@ -2184,15 +2184,15 @@
     "display_name": "Deployer",
     "agent_type": "framework",
     "provider": "aws_bedrock",
-    "url": "https://devops11.riai-le.accenture.com/riai/agent/deployer",
+    "url": "https://dev01-ih-agents.riai-le.accenture.com/riai/agent/deployer",
     "protocol_version": "1.0",
     "agent_card": {
       "name": "Deployer",
       "description": "Deployment and go-live specialist that takes build artifacts, validates release readiness, and deploys to target cloud environments with configurable service settings.",
       "provider": "AWS Bedrock",
-      "url": "https://devops11.riai-le.accenture.com/riai/agent/deployer",
+      "url": "https://dev01-ih-agents.riai-le.accenture.com/riai/agent/deployer",
       "version": "1.0.0",
-      "documentationUrl": "https://devops11.riai-le.accenture.com/riai/agent/build-deploy/docs",
+      "documentationUrl": "https://dev01-ih-agents.riai-le.accenture.com/riai/agent/deployer/docs",
       "model": {
         "name": "Claude 3.5 Sonnet",
         "version": "20241022",
@@ -2298,7 +2298,7 @@
       "type": "aws_bedrock",
       "protocol": "http",
       "http_config": {
-        "base_url": "http://dev01-ih-agents-alb-1004384271.us-east-1.elb.amazonaws.com/riai/agent/deployer",
+        "base_url": "https://dev01-ih-agents.riai-le.accenture.com/riai/agent/deployer",
         "endpoints": {
           "execute": {
             "path": "/api/deploy"
@@ -2455,15 +2455,15 @@
     "display_name": "API Generation Agent",
     "agent_type": "a2a",
     "provider": "universal_provider",
-    "url": "http://dev01-ih-agents-alb-1004384271.us-east-1.elb.amazonaws.com/riai/agent/apigenagent/",
+    "url": "https://dev01.riai-le.accenture.com/riai/agent/apigenagent",
     "protocol_version": "2.0",
     "agent_card": {
       "name": "API Generation Agent",
       "description": "Dedicated API generation specialist \u00e2\u20ac\u201d the primary agent for any task involving REST API design, endpoint generation, OpenAPI specifications, request/response contract definition, or API implementation guidance. Handles both direct user requirements and upstream BRD analysis outputs. Always prefer this agent over Code Builder when the task is focused on API creation or API contract design.",
       "provider": "Reinvention AI",
-      "url": "http://dev01-ih-agents-alb-1004384271.us-east-1.elb.amazonaws.com/riai/agent/apigenagent/",
+      "url": "https://dev01.riai-le.accenture.com/riai/agent/apigenagent",
       "version": "1.0.0",
-      "documentationUrl": "http://dev01-ih-agents-alb-1004384271.us-east-1.elb.amazonaws.com/riai/agent/apigenagent/",
+      "documentationUrl": "https://dev01.riai-le.accenture.com/riai/agent/apigenagent",
       "capabilities": {
         "streaming": false,
         "pushNotifications": false,
@@ -2536,7 +2536,7 @@
       "protocol": "a2a",
       "a2a_method": "message/send",
       "http_config": {
-        "base_url": "http://dev01-ih-agents-alb-1004384271.us-east-1.elb.amazonaws.com/riai/agent/apigenagent/",
+        "base_url": "https://dev01.riai-le.accenture.com/riai/agent/apigenagent",
         "http_method": "POST",
         "headers": {
           "Content-Type": "application/json",
@@ -2632,15 +2632,15 @@
     "display_name": "BRD Analyzer Agent",
     "agent_type": "a2a",
     "provider": "universal_provider",
-    "url": "http://dev01-ih-agents-alb-1004384271.us-east-1.elb.amazonaws.com/riai/agent/brdanalyzer/",
+    "url": "https://dev01.riai-le.accenture.com/riai/agent/brdanalyzer",
     "protocol_version": "2.0",
     "agent_card": {
       "name": "BRD Analyzer Agent",
       "description": "A2A JSON-RPC agent that analyzes BRD documents and returns recommended technology stack and API recommendations for downstream generation.",
       "provider": "Reinvention AI",
-      "url": "http://dev01-ih-agents-alb-1004384271.us-east-1.elb.amazonaws.com/riai/agent/brdanalyzer/",
+      "url": "https://dev01.riai-le.accenture.com/riai/agent/brdanalyzer",
       "version": "1.0.0",
-      "documentationUrl": "http://dev01-ih-agents-alb-1004384271.us-east-1.elb.amazonaws.com/riai/agent/brdanalyzer/",
+      "documentationUrl": "https://dev01.riai-le.accenture.com/riai/agent/brdanalyzer",
       "capabilities": {
         "streaming": false,
         "pushNotifications": false,
@@ -2696,7 +2696,7 @@
       "protocol": "a2a",
       "a2a_method": "message/send",
       "http_config": {
-        "base_url": "http://dev01-ih-agents-alb-1004384271.us-east-1.elb.amazonaws.com/riai/agent/brdanalyzer/",
+        "base_url": "https://dev01.riai-le.accenture.com/riai/agent/brdanalyzer",
         "http_method": "POST",
         "headers": {
           "Content-Type": "application/json",
@@ -2790,15 +2790,15 @@
     "display_name": "Reverse Engineering Agent",
     "agent_type": "framework",
     "provider": "universal_provider",
-    "url": "http://localhost:4100",
+    "url": "https://dev01.riai-le.accenture.com/riai/ih-agent/orchestrator",
     "protocol_version": "1.0",
     "agent_card": {
       "name": "Reverse Engineering Agent",
       "description": "A2A agent that clones Git repositories (GitLab or GitHub), performs multi-stage code analysis through repository ingestion, static code analysis, runtime behavior inference, business semantics extraction, documentation synthesis, and verification critique, then produces comprehensive reverse-engineered documentation including functional specifications, technical appendices, and architecture diagrams.",
       "provider": "Reinvention AI",
-      "url": "http://dev01-ih-agents-alb-1004384271.us-east-1.elb.amazonaws.com/riai/agent/reverseengineer/",
+      "url": "https://dev01.riai-le.accenture.com/riai/ih-agent/orchestrator",
       "version": "1.0.0",
-      "documentationUrl": "http://dev01-ih-agents-alb-1004384271.us-east-1.elb.amazonaws.com/riai/agent/reverseengineer/",
+      "documentationUrl": "https://dev01.riai-le.accenture.com/riai/ih-agent/orchestrator",
       "capabilities": {
         "streaming": false,
         "pushNotifications": false,
@@ -3319,7 +3319,7 @@
     "registered_at": "2026-05-05T00:00:00.000000+00:00",
     "last_executed_at": null,
     "is_active": true,
-    "enabled": true
+    "enabled": false
   },
   {
     "agent_id": "rca-cross-signal-001",
@@ -3589,7 +3589,7 @@
     "registered_at": "2026-05-25T12:00:00.000000+00:00",
     "last_executed_at": null,
     "is_active": true,
-    "enabled": true,
+    "enabled": false,
     "tenant_id": "ihtenant1"
   },
   {
@@ -3763,5 +3763,1070 @@
     "is_active": true,
     "enabled": false,
     "tenant_id": "ihtenant1"
+  },
+  {
+    "agent_id": "2dd50be4-9a96-42e4-8380-382215b1d54e",
+    "tenant_id": "ihtenant1",
+    "agent_name": "User Story Generation Agent",
+    "display_name": "User Story Generation Agent",
+    "agent_type": "a2a",
+    "provider": "universal_provider",
+    "url": "https://bedrock-agentcore.eu-central-1.amazonaws.com/runtimes/arn%3Aaws%3Abedrock-agentcore%3Aeu-central-1%3A860603176648%3Aruntime%2Fa2a_user_stories_agent-NFeMed77gD/invocations",
+    "protocol_version": "0.3.0",
+    "agent_card": {
+      "capabilities": {
+        "extensions": [
+          {
+            "description": "Converts input requirements into clear and structured user stories with meaningful descriptions. It helps make the requirements easy to understand and ready for planning and development. The agent takes plain text as input and returns the user stories as plain text (string) output",
+            "params": {
+              "execution": {
+                "name": "User Story Agent",
+                "trigger_endpoint": "https://bedrock-agentcore.eu-central-1.amazonaws.com/runtimes/arn%3Aaws%3Abedrock-agentcore%3Aeu-central-1%3A860603176648%3Aruntime%2Fa2a_user_stories_agent-NFeMed77gD/invocations",
+                "input_schema": {
+                  "type": "String",
+                  "properties": {
+                    "text": "String"
+                  },
+                  "required": [
+                    "text"
+                  ],
+                  "additionalProperties": false
+                },
+                "output_schema": {
+                  "type": "String",
+                  "properties": {
+                    "text": "String"
+                  },
+                  "additionalProperties": false
+                }
+              },
+              "tasks": [
+                {
+                  "name": "User Story Task",
+                  "trigger_endpoint": "https://bedrock-agentcore.eu-central-1.amazonaws.com/runtimes/arn%3Aaws%3Abedrock-agentcore%3Aeu-central-1%3A860603176648%3Aruntime%2Fa2a_user_stories_agent-NFeMed77gD/invocations",
+                  "input_schema": {
+                    "type": "String",
+                    "properties": {
+                      "text": "String"
+                    },
+                    "required": [
+                      "text"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "output_schema": {
+                    "type": "String",
+                    "additionalProperties": false
+                  }
+                }
+              ]
+            },
+            "required": true,
+            "uri": "urn:UserStoryAgent:schemas"
+          }
+        ],
+        "pushNotifications": false,
+        "streaming": true
+      },
+      "defaultInputModes": [
+        "text"
+      ],
+      "defaultOutputModes": [
+        "text"
+      ],
+      "description": "Converts input requirements into clear and structured user stories with meaningful descriptions. It helps make the requirements easy to understand and ready for planning and development. The agent takes plain text as input and returns the user stories as plain text (string) output",
+      "name": "user_stories_generation_agent",
+      "preferredTransport": "JSONRPC",
+      "protocolVersion": "0.3.0",
+      "security": [
+        {
+          "OAuth2": []
+        }
+      ],
+      "securitySchemes": {
+        "OAuth2": {
+          "flows": {
+            "clientCredentials": {
+              "scopes": {},
+              "tokenUrl": "https://reinvention-marketplace.gvsmb.com/auth/realms/devopsplatform/protocol/openid-connect/token"
+            }
+          },
+          "type": "oauth2"
+        }
+      },
+      "skills": [
+        {
+          "description": "Transforms input requirements into well-structured user stories with clear and meaningful descriptions. Supports planning and development by producing consistent and actionable outputs. Accepts plain text as input and returns user stories as plain text (string) output.",
+          "examples": [
+            "Generate user stories for a new feature in our app."
+          ],
+          "id": "user_stories_generation_skill",
+          "name": "User Stories Generation Tool",
+          "tags": [
+            "user stories",
+            "requirements",
+            "azure devops"
+          ]
+        }
+      ],
+      "url": "https://bedrock-agentcore.eu-central-1.amazonaws.com/runtimes/arn%3Aaws%3Abedrock-agentcore%3Aeu-central-1%3A860603176648%3Aruntime%2Fa2a_user_stories_agent-NFeMed77gD/invocations",
+      "version": "1.0.0",
+      "provider": "shincy.rajan"
+    },
+    "runtime": {
+      "type": "custom",
+      "protocol": "a2a",
+      "a2a_method": "message/stream",
+      "http_config": {
+        "auth": {
+          "type": "oauth"
+        },
+        "headers": {
+          "Accept": "application/json",
+          "Content-Type": "application/json"
+        },
+        "timeout": 120,
+        "base_url": "https://bedrock-agentcore.eu-central-1.amazonaws.com/runtimes/arn%3Aaws%3Abedrock-agentcore%3Aeu-central-1%3A860603176648%3Aruntime%2Fa2a_user_stories_agent-NFeMed77gD/invocations",
+        "endpoints": {
+          "execute": {
+            "path": "/"
+          },
+          "agent_card": {
+            "path": "/runtimes/arn%3Aaws%3Abedrock-agentcore%3Aeu-central-1%3A860603176648%3Aruntime%2Fa2a_user_stories_agent-NFeMed77gD/invocations/.well-known/agent-card.json"
+          }
+        },
+        "http_method": "POST"
+      },
+      "input_schema": {
+        "text": {
+          "type": "string",
+          "required": true,
+          "description": "Plain text requirements or feature descriptions to be converted into structured user stories"
+        }
+      },
+      "output_schema": {
+        "required": [
+          "response"
+        ],
+        "response": {
+          "type": "string",
+          "description": "Generated user stories in structured format with clear descriptions, acceptance criteria, and meaningful implementation guidance",
+          "display": true
+        },
+        "metadata": {
+          "type": "object",
+          "description": "Additional metadata including story count, processing time, confidence score, and any parsing notes from the conversion process",
+          "display": true
+        }
+      }
+    },
+    "skills": [
+      {
+        "id": "user-stories-generation-skill",
+        "name": "Generate user stories for a new feature in our app",
+        "description": "Transforms input requirements into well-structured user stories with clear and meaningful descriptions. Supports planning and development by producing consistent and actionable outputs. Accepts plain text as input and returns user stories as plain text (string) output.",
+        "inputModes": [
+          "text"
+        ],
+        "outputModes": [
+          "text"
+        ]
+      }
+    ],
+    "supported_input_modes": [
+      "text"
+    ],
+    "supported_output_modes": [
+      "text"
+    ],
+    "description": "Converts input requirements into clear and structured user stories with meaningful descriptions. It helps make the requirements easy to understand and ready for planning and development. The agent takes plain text as input and returns the user stories as plain text (string) output",
+    "version": "1.0.0",
+    "tags": [
+      "user stories",
+      "requirements",
+      "azure devops",
+      "Figma",
+      "jira",
+      "ServiceNow"
+    ],
+    "dependencies": [],
+    "metadata": {
+      "contribution_id": "2dd50be4-9a96-42e4-8380-382215b1d54e",
+      "contribution_type": "deployed",
+      "publisher": "shincy.rajan",
+      "asset_type": "Agent",
+      "a2a_compliant": true,
+      "agent_as_mcp": false,
+      "has_ui": false,
+      "active": true,
+      "auth_type": "oauth",
+      "integration": [
+        "Figma",
+        "jira",
+        "ServiceNow"
+      ]
+    },
+    "marketplace_info": {
+      "assetType": "Agent",
+      "contributionId": "2dd50be4-9a96-42e4-8380-382215b1d54e",
+      "contributionType": "deployed",
+      "assetName": "User Story Generation Agent",
+      "description": "Converts input requirements into clear and structured user stories with meaningful descriptions. It helps make the requirements easy to understand and ready for planning and development. The agent takes plain text as input and returns the user stories as plain text (string) output",
+      "version": "1.0.0",
+      "publisher": "shincy.rajan",
+      "active": true,
+      "capabilities": [
+        "user stories",
+        "requirements",
+        "azure devops"
+      ],
+      "integration": [
+        "Figma",
+        "jira",
+        "ServiceNow"
+      ],
+      "a2acompliant": true,
+      "agentasMCP": false,
+      "authType": "oauth",
+      "hasUI": false,
+      "usecases": [
+        {
+          "title": "Generate user stories for a new feature in our app",
+          "description": "Transforms input requirements into well-structured user stories with clear and meaningful descriptions. Supports planning and development by producing consistent and actionable outputs. Accepts plain text as input and returns user stories as plain text (string) output."
+        }
+      ],
+      "input_output": {
+        "input": {
+          "methods": [
+            "GET",
+            "POST"
+          ],
+          "content_type": "application/json",
+          "input_prompt": {
+            "chat_test": {
+              "endpoint": "/runtimes/arn%3Aaws%3Abedrock-agentcore%3Aeu-central-1%3A860603176648%3Aruntime%2Fa2a_user_stories_agent-NFeMed77gD/invocations",
+              "method": "POST",
+              "request_body": {
+                "message": "what is user story?"
+              }
+            }
+          },
+          "input_parameters": {
+            "required": [
+              {
+                "name": "text",
+                "type": "String",
+                "description": "Plain text requirements or feature descriptions to be converted into structured user stories"
+              }
+            ],
+            "optional": [
+              {
+                "name": "",
+                "type": "",
+                "description": "",
+                "pattern": "",
+                "default": "",
+                "schema": "",
+                "min": "",
+                "max": ""
+              }
+            ]
+          }
+        },
+        "output": {
+          "output_schema": {
+            "type": "",
+            "properties": {
+              "response": {
+                "type": "String",
+                "description": "Generated user stories in structured format with clear descriptions, acceptance criteria, and meaningful implementation guidance"
+              },
+              "metadata": {
+                "type": "object",
+                "description": "Additional metadata including story count, processing time, confidence score, and any parsing notes from the conversion process"
+              }
+            },
+            "required": [
+              "response"
+            ]
+          }
+        }
+      },
+      "agentdetails": {
+        "url": "https://bedrock-agentcore.eu-central-1.amazonaws.com/runtimes/arn%3Aaws%3Abedrock-agentcore%3Aeu-central-1%3A860603176648%3Aruntime%2Fa2a_user_stories_agent-NFeMed77gD/invocations",
+        "method": "POST"
+      },
+      "agentcarddetails": {
+        "agentAsA2A": {
+          "enabled": true,
+          "server": {
+            "agent_card_path_url": "https://bedrock-agentcore.eu-central-1.amazonaws.com/runtimes/arn%3Aaws%3Abedrock-agentcore%3Aeu-central-1%3A860603176648%3Aruntime%2Fa2a_user_stories_agent-NFeMed77gD/invocations/.well-known/agent-card.json",
+            "authentication": {
+              "enabled": true,
+              "type": "oauth",
+              "headers": {
+                "Content-Type": "application/json"
+              }
+            }
+          }
+        }
+      }
+    },
+    "status": "active",
+    "enabled": true,
+    "is_active": true,
+    "registered_at": null
+  },
+  {
+    "agent_id": "981479c5-fbd2-4f62-82db-39f9e984226c",
+    "tenant_id": "ihtenant1",
+    "agent_name": "Architectural Plan Generation Agent",
+    "display_name": "Architectural Plan Generation Agent",
+    "agent_type": "a2a",
+    "provider": "universal_provider",
+    "url": "https://bedrock-agentcore.eu-central-1.amazonaws.com/runtimes/arn%3Aaws%3Abedrock-agentcore%3Aeu-central-1%3A860603176648%3Aruntime%2Fa2a_architecutral_plan_agent-KCK2cZGiMR/invocations",
+    "protocol_version": "0.3.0",
+    "agent_card": {
+      "capabilities": {
+        "extensions": [
+          {
+            "description": "You are working with Architectural Plan Generation agent. It supports one main task: Analyzing a comprehensive set of development-ready epics, user stories, and acceptance criteria and converting it into a complete architectural and file structure plan for the API server.The agent takes plain text as input and returns the Architectural Plan Generation as plain text (string) output",
+            "params": {
+              "execution": {
+                "name": "Architectural Plan Generation Agent",
+                "trigger_endpoint": "https://bedrock-agentcore.eu-central-1.amazonaws.com/runtimes/arn%3Aaws%3Abedrock-agentcore%3Aeu-central-1%3A860603176648%3Aruntime%2Fa2a_architecutral_plan_agent-KCK2cZGiMR/invocations",
+                "input_schema": {
+                  "type": "String",
+                  "properties": {
+                    "text": "String"
+                  },
+                  "required": [
+                    "text"
+                  ],
+                  "additionalProperties": false
+                },
+                "output_schema": {
+                  "type": "String",
+                  "properties": {
+                    "text": "String"
+                  },
+                  "additionalProperties": false
+                }
+              },
+              "tasks": [
+                {
+                  "name": "Architectural Plan Generation Task",
+                  "trigger_endpoint": "https://bedrock-agentcore.eu-central-1.amazonaws.com/runtimes/arn%3Aaws%3Abedrock-agentcore%3Aeu-central-1%3A860603176648%3Aruntime%2Fa2a_architecutral_plan_agent-KCK2cZGiMR/invocations",
+                  "input_schema": {
+                    "type": "String",
+                    "properties": {
+                      "text": "String"
+                    },
+                    "required": [
+                      "text"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "output_schema": {
+                    "type": "String",
+                    "additionalProperties": false
+                  }
+                }
+              ]
+            },
+            "required": true,
+            "uri": "urn:ArchitecturalPlanGenerationAgent:schemas"
+          }
+        ],
+        "pushNotifications": false,
+        "streaming": true
+      },
+      "defaultInputModes": [
+        "text"
+      ],
+      "defaultOutputModes": [
+        "text"
+      ],
+      "description": "You are working with Architectural Plan Generation agent. It supports one main task: Analyzing a comprehensive set of development-ready epics, user stories, and acceptance criteria and converting it into a complete architectural and file structure plan for the API server.The agent takes plain text as input and returns the Architectural Plan Generation as plain text (string) output",
+      "name": "Architectural Plan Generation Agent",
+      "preferredTransport": "JSONRPC",
+      "protocolVersion": "0.3.0",
+      "security": [
+        {
+          "OAuth2": []
+        }
+      ],
+      "securitySchemes": {
+        "OAuth2": {
+          "flows": {
+            "clientCredentials": {
+              "scopes": {},
+              "tokenUrl": "https://reinvention-marketplace.gvsmb.com/auth/realms/devopsplatform/protocol/openid-connect/token"
+            }
+          },
+          "type": "oauth2"
+        }
+      },
+      "skills": [
+        {
+          "description": "Analyzing a comprehensive set of development-ready epics, user stories, and acceptance criteria and converting it into a complete architectural and file structure plan for the API server.",
+          "examples": [
+            "Generate an architectural plan for a new feature in our app."
+          ],
+          "id": "architectural_plan_generation_skill",
+          "name": "Architectural Plan Generation",
+          "tags": [
+            "architectural plan",
+            "requirements",
+            "agile"
+          ]
+        }
+      ],
+      "url": "https://bedrock-agentcore.eu-central-1.amazonaws.com/runtimes/arn%3Aaws%3Abedrock-agentcore%3Aeu-central-1%3A860603176648%3Aruntime%2Fa2a_architecutral_plan_agent-KCK2cZGiMR/invocations",
+      "version": "1.0.0",
+      "provider": "tanvi.b.chaudhary"
+    },
+    "runtime": {
+      "type": "custom",
+      "protocol": "a2a",
+      "a2a_method": "message/stream",
+      "http_config": {
+        "auth": {
+          "type": "oauth"
+        },
+        "headers": {
+          "Accept": "application/json",
+          "Content-Type": "application/json"
+        },
+        "timeout": 120,
+        "base_url": "https://bedrock-agentcore.eu-central-1.amazonaws.com/runtimes/arn%3Aaws%3Abedrock-agentcore%3Aeu-central-1%3A860603176648%3Aruntime%2Fa2a_architecutral_plan_agent-KCK2cZGiMR/invocations",
+        "endpoints": {
+          "execute": {
+            "path": "/"
+          },
+          "agent_card": {
+            "path": "/runtimes/arn%3Aaws%3Abedrock-agentcore%3Aeu-central-1%3A860603176648%3Aruntime%2Fa2a_architecutral_plan_agent-KCK2cZGiMR/invocations//.well-known/agent-card.json"
+          }
+        },
+        "http_method": "POST"
+      },
+      "input_schema": {
+        "text": {
+          "type": "string",
+          "required": true,
+          "description": "You are working with Architectural Plan Generation agent. It supports one main task: Analyzing a comprehensive set of development-ready epics, user stories, and acceptance criteria and converting it into a complete architectural and file structure plan for the API server.The agent takes plain text as input and returns the Architectural Plan Generation as plain text (string) output"
+        }
+      },
+      "output_schema": {
+        "required": [
+          "response"
+        ],
+        "response": {
+          "type": "string",
+          "description": "You are working with Architectural Plan Generation agent. It supports one main task: Analyzing a comprehensive set of development-ready epics, user stories, and acceptance criteria and converting it into a complete architectural and file structure plan for the API server.The agent takes plain text as input and returns the Architectural Plan Generation as plain text (string) output",
+          "display": true
+        },
+        "metadata": {
+          "type": "object",
+          "description": "You are working with Architectural Plan Generation agent. It supports one main task: Analyzing a comprehensive set of development-ready epics, user stories, and acceptance criteria and converting it into a complete architectural and file structure plan for the API server.The agent takes plain text as input and returns the Architectural Plan Generation as plain text (string) output",
+          "display": true
+        }
+      }
+    },
+    "skills": [
+      {
+        "id": "architectural-plan-generation-task",
+        "name": "Architectural Plan Generation Task",
+        "description": "You are working with Architectural Plan Generation agent. It supports one main task: Analyzing a comprehensive set of development-ready epics, user stories, and acceptance criteria and converting it into a complete architectural and file structure plan for the API server.The agent takes plain text as input and returns the Architectural Plan Generation as plain text (string) output",
+        "inputModes": [
+          "text"
+        ],
+        "outputModes": [
+          "text"
+        ]
+      }
+    ],
+    "supported_input_modes": [
+      "text"
+    ],
+    "supported_output_modes": [
+      "text"
+    ],
+    "description": "You are working with Architectural Plan Generation agent. It supports one main task: Analyzing a comprehensive set of development-ready epics, user stories, and acceptance criteria and converting it into a complete architectural and file structure plan for the API server.The agent takes plain text as input and returns the Architectural Plan Generation as plain text (string) output",
+    "version": "1.0.0",
+    "tags": [
+      "error-resolution",
+      "debugging",
+      "fix",
+      "Figma",
+      "jira",
+      "ServiceNow"
+    ],
+    "dependencies": [],
+    "metadata": {
+      "contribution_id": "981479c5-fbd2-4f62-82db-39f9e984226c",
+      "contribution_type": "deployed",
+      "publisher": "tanvi.b.chaudhary",
+      "asset_type": "Agent",
+      "a2a_compliant": true,
+      "agent_as_mcp": false,
+      "has_ui": false,
+      "active": true,
+      "auth_type": "oauth",
+      "integration": [
+        "Figma",
+        "jira",
+        "ServiceNow"
+      ]
+    },
+    "marketplace_info": {
+      "assetType": "Agent",
+      "contributionId": "981479c5-fbd2-4f62-82db-39f9e984226c",
+      "contributionType": "deployed",
+      "assetName": "Architectural Plan Generation Agent",
+      "description": "You are working with Architectural Plan Generation agent. It supports one main task: Analyzing a comprehensive set of development-ready epics, user stories, and acceptance criteria and converting it into a complete architectural and file structure plan for the API server.The agent takes plain text as input and returns the Architectural Plan Generation as plain text (string) output",
+      "version": "1.0.0",
+      "publisher": "tanvi.b.chaudhary",
+      "active": true,
+      "capabilities": [
+        "error-resolution",
+        "debugging",
+        "fix"
+      ],
+      "integration": [
+        "Figma",
+        "jira",
+        "ServiceNow"
+      ],
+      "a2acompliant": true,
+      "agentasMCP": false,
+      "authType": "oauth",
+      "hasUI": false,
+      "usecases": [
+        {
+          "title": "Architectural Plan Generation Task",
+          "description": "You are working with Architectural Plan Generation agent. It supports one main task: Analyzing a comprehensive set of development-ready epics, user stories, and acceptance criteria and converting it into a complete architectural and file structure plan for the API server.The agent takes plain text as input and returns the Architectural Plan Generation as plain text (string) output"
+        }
+      ],
+      "input_output": {
+        "input": {
+          "methods": [
+            "GET",
+            "POST"
+          ],
+          "content_type": "application/json",
+          "input_prompt": {
+            "chat_test": {
+              "endpoint": "/runtimes/arn%3Aaws%3Abedrock-agentcore%3Aeu-central-1%3A860603176648%3Aruntime%2Fa2a_architecutral_plan_agent-KCK2cZGiMR/invocations",
+              "method": "POST",
+              "request_body": {
+                "message": "You are working with Architectural Plan Generation agent. It supports one main task: Analyzing a comprehensive set of development-ready epics, user stories, and acceptance criteria and converting it into a complete architectural and file structure plan for the API server.The agent takes plain text as input and returns the Architectural Plan Generation as plain text (string) output"
+              }
+            }
+          },
+          "input_parameters": {
+            "required": [
+              {
+                "name": "text",
+                "type": "String",
+                "description": "You are working with Architectural Plan Generation agent. It supports one main task: Analyzing a comprehensive set of development-ready epics, user stories, and acceptance criteria and converting it into a complete architectural and file structure plan for the API server.The agent takes plain text as input and returns the Architectural Plan Generation as plain text (string) output"
+              }
+            ],
+            "optional": [
+              {
+                "name": "",
+                "type": "",
+                "description": "",
+                "pattern": "",
+                "default": "",
+                "schema": "",
+                "min": "",
+                "max": ""
+              }
+            ]
+          }
+        },
+        "output": {
+          "output_schema": {
+            "type": "",
+            "properties": {
+              "response": {
+                "type": "String",
+                "description": "You are working with Architectural Plan Generation agent. It supports one main task: Analyzing a comprehensive set of development-ready epics, user stories, and acceptance criteria and converting it into a complete architectural and file structure plan for the API server.The agent takes plain text as input and returns the Architectural Plan Generation as plain text (string) output"
+              },
+              "metadata": {
+                "type": "object",
+                "description": "You are working with Architectural Plan Generation agent. It supports one main task: Analyzing a comprehensive set of development-ready epics, user stories, and acceptance criteria and converting it into a complete architectural and file structure plan for the API server.The agent takes plain text as input and returns the Architectural Plan Generation as plain text (string) output"
+              }
+            },
+            "required": [
+              "response"
+            ]
+          }
+        }
+      },
+      "agentdetails": {
+        "url": "https://bedrock-agentcore.eu-central-1.amazonaws.com/runtimes/arn%3Aaws%3Abedrock-agentcore%3Aeu-central-1%3A860603176648%3Aruntime%2Fa2a_architecutral_plan_agent-KCK2cZGiMR/invocations",
+        "method": "POST"
+      },
+      "agentcarddetails": {
+        "agentAsA2A": {
+          "enabled": true,
+          "server": {
+            "agent_card_path_url": "https://bedrock-agentcore.eu-central-1.amazonaws.com/runtimes/arn%3Aaws%3Abedrock-agentcore%3Aeu-central-1%3A860603176648%3Aruntime%2Fa2a_architecutral_plan_agent-KCK2cZGiMR/invocations//.well-known/agent-card.json",
+            "authentication": {
+              "enabled": true,
+              "type": "oauth",
+              "headers": {
+                "Content-Type": "application/json"
+              }
+            }
+          }
+        }
+      }
+    },
+    "status": "active",
+    "enabled": true,
+    "is_active": true,
+    "registered_at": null
+  },
+  {
+    "agent_id": "08b797cf-50b1-4d8b-8dc3-9b30d78ae426",
+    "tenant_id": "ihtenant1",
+    "agent_name": "API_Generation_02",
+    "display_name": "API_Generation_02",
+    "agent_type": "a2a",
+    "provider": "universal_provider",
+    "url": "https://reinvention-marketplace.gvsmb.com/apigenagent",
+    "protocol_version": "0.3.0",
+    "agent_card": {
+      "capabilities": {
+        "extensions": [
+          {
+            "description": "Execution schema for API generation requests",
+            "params": {
+              "execution": {
+                "name": "apigeneration",
+                "trigger_endpoint": "https://reinvention-marketplace.gvsmb.com/apigenagent/",
+                "input_schema": {
+                  "type": "object",
+                  "properties": {
+                    "input": {
+                      "type": "string"
+                    },
+                    "session_id": {
+                      "type": "string"
+                    },
+                    "reset_session": {
+                      "type": "boolean",
+                      "default": false
+                    }
+                  },
+                  "required": [
+                    "input",
+                    "session_id"
+                  ],
+                  "additionalProperties": false
+                },
+                "output_schema": {
+                  "type": "object",
+                  "properties": {
+                    "session_id": {
+                      "type": "string"
+                    },
+                    "output": {
+                      "type": "string"
+                    },
+                    "needs_user_input": {
+                      "type": "boolean"
+                    },
+                    "suggested_questions": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "missing_params": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "optional_params_defaults": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "additionalProperties": true
+                }
+              },
+              "tasks": [
+                {
+                  "name": "apigeneration",
+                  "trigger_endpoint": "https://reinvention-marketplace.gvsmb.com/apigenagent/",
+                  "input_schema": {
+                    "type": "object",
+                    "properties": {
+                      "input": {
+                        "type": "string"
+                      },
+                      "session_id": {
+                        "type": "string"
+                      },
+                      "reset_session": {
+                        "type": "boolean",
+                        "default": false
+                      }
+                    },
+                    "required": [
+                      "input",
+                      "session_id"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "output_schema": {
+                    "type": "object",
+                    "properties": {
+                      "session_id": {
+                        "type": "string"
+                      },
+                      "output": {
+                        "type": "string"
+                      },
+                      "needs_user_input": {
+                        "type": "boolean"
+                      },
+                      "suggested_questions": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "missing_params": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "optional_params_defaults": {
+                        "type": "object",
+                        "additionalProperties": {
+                          "type": "string"
+                        }
+                      },
+                      "error": {
+                        "type": "string"
+                      }
+                    },
+                    "additionalProperties": true
+                  }
+                }
+              ]
+            },
+            "required": true,
+            "uri": "urn:orchestrator:schemas"
+          }
+        ],
+        "pushNotifications": false,
+        "streaming": false
+      },
+      "defaultInputModes": [
+        "application/json",
+        "text/plain"
+      ],
+      "defaultOutputModes": [
+        "application/json",
+        "text/plain"
+      ],
+      "description": "Generates API stack options for a language and create API structure using stack option with conversational context.",
+      "name": "API Generation Agent",
+      "preferredTransport": "JSONRPC",
+      "protocolVersion": "0.3.0",
+      "security": [
+        {
+          "BearerAuth": []
+        }
+      ],
+      "securitySchemes": {
+        "BearerAuth": {
+          "bearerFormat": "JWT",
+          "scheme": "bearer",
+          "type": "http"
+        }
+      },
+      "skills": [
+        {
+          "description": "Provides API stack options and generates API project structure output.",
+          "examples": [
+            "Generate API structure with Python FastAPI REST clean architecture."
+          ],
+          "id": "apigeneration",
+          "inputModes": [
+            "application/json",
+            "text/plain"
+          ],
+          "name": "API Generation",
+          "outputModes": [
+            "application/json",
+            "text/plain"
+          ],
+          "tags": [
+            "api",
+            "generation",
+            "structure"
+          ]
+        }
+      ],
+      "url": "https://reinvention-marketplace.gvsmb.com/apigenagent",
+      "version": "1.0.0",
+      "provider": "suraj.akkunje.shetty"
+    },
+    "runtime": {
+      "type": "custom",
+      "protocol": "a2a",
+      "a2a_method": "message/send",
+      "http_config": {
+        "auth": {
+          "type": "oauth"
+        },
+        "headers": {
+          "Accept": "application/json",
+          "Content-Type": "application/json"
+        },
+        "timeout": 120,
+        "base_url": "https://reinvention-marketplace.gvsmb.com/apigenagent",
+        "endpoints": {
+          "execute": {
+            "path": "/"
+          },
+          "agent_card": {
+            "path": "/apigenagent/.well-known/agent-card.json"
+          }
+        },
+        "http_method": "POST"
+      },
+      "input_schema": {
+        "input": {
+          "type": "string",
+          "required": true,
+          "description": "The natural language query or instruction sent by the user to the agent. It defines what the agent should generate or process (e.g., API structure, recommendations, analysis)."
+        },
+        "session_id": {
+          "type": "string",
+          "required": true,
+          "description": "Unique identifier for maintaining conversational context across multiple turns."
+        },
+        "reset_session": {
+          "type": "boolean",
+          "required": false,
+          "description": "Flag to reset the session context and start a new conversation.",
+          "default": false
+        }
+      },
+      "output_schema": {
+        "session_id": {
+          "type": "string",
+          "description": "The session identifier returned to maintain context continuity.",
+          "display": true
+        },
+        "output": {
+          "type": "string",
+          "description": "The agent's response containing API generation guidance, structure details, or clarification requests.",
+          "display": true
+        },
+        "needs_user_input": {
+          "type": "boolean",
+          "description": "Indicates whether the agent requires additional user input to proceed.",
+          "display": true
+        },
+        "suggested_questions": {
+          "type": "array",
+          "description": "List of suggested follow-up questions to guide the user.",
+          "items": {
+            "type": "string"
+          },
+          "display": true
+        },
+        "missing_params": {
+          "type": "array",
+          "description": "List of required parameters that are missing from the current request.",
+          "items": {
+            "type": "string"
+          },
+          "display": true
+        },
+        "optional_params_defaults": {
+          "type": "object",
+          "description": "Default values for optional parameters that can be used if not provided.",
+          "display": true
+        },
+        "error": {
+          "type": "string",
+          "description": "Error message if the request could not be processed successfully.",
+          "display": true
+        }
+      }
+    },
+    "skills": [
+      {
+        "id": "apigeneration",
+        "name": "API Generation",
+        "description": "Provides API stack options and generates API project structure output.",
+        "inputModes": [
+          "text"
+        ],
+        "outputModes": [
+          "text"
+        ]
+      }
+    ],
+    "supported_input_modes": [
+      "application/json",
+      "text/plain"
+    ],
+    "supported_output_modes": [
+      "application/json",
+      "text/plain"
+    ],
+    "description": "This is an API Generation Agent that helps users design and generate API structures through conversational input. Its primary skill is translating natural-language requirements into actionable API guidance and tool-driven execution steps. The agent can maintain session context, ask concise clarification questions, and continue workflows across turns. It supports stack discovery, structure generation, and parameter-aware tool orchestration with missing-input handling. Using its A2A skill contract, it accepts structured execution inputs and returns guided outputs for API planning and generation. It also pushes the generated api code to SCM Gitlab using the provided repository details",
+    "version": "1.0.0",
+    "tags": [
+      "API Stack",
+      "Boilerplate",
+      "Figma",
+      "jira",
+      "ServiceNow"
+    ],
+    "dependencies": [],
+    "metadata": {
+      "contribution_id": "08b797cf-50b1-4d8b-8dc3-9b30d78ae426",
+      "contribution_type": "deployed",
+      "publisher": "suraj.akkunje.shetty",
+      "asset_type": "Agent",
+      "a2a_compliant": true,
+      "agent_as_mcp": false,
+      "has_ui": false,
+      "active": true,
+      "auth_type": "oauth",
+      "integration": [
+        "Figma",
+        "jira",
+        "ServiceNow"
+      ]
+    },
+    "marketplace_info": {
+      "assetType": "Agent",
+      "contributionId": "08b797cf-50b1-4d8b-8dc3-9b30d78ae426",
+      "contributionType": "deployed",
+      "assetName": "API_Generation_02",
+      "description": "This is an API Generation Agent that helps users design and generate API structures through conversational input. Its primary skill is translating natural-language requirements into actionable API guidance and tool-driven execution steps. The agent can maintain session context, ask concise clarification questions, and continue workflows across turns. It supports stack discovery, structure generation, and parameter-aware tool orchestration with missing-input handling. Using its A2A skill contract, it accepts structured execution inputs and returns guided outputs for API planning and generation. It also pushes the generated api code to SCM Gitlab using the provided repository details",
+      "version": "1.0.0",
+      "publisher": "suraj.akkunje.shetty",
+      "active": true,
+      "capabilities": [
+        "API Stack",
+        "Boilerplate"
+      ],
+      "integration": [
+        "Figma",
+        "jira",
+        "ServiceNow"
+      ],
+      "a2acompliant": true,
+      "agentasMCP": false,
+      "authType": "oauth",
+      "hasUI": false,
+      "usecases": [
+        {
+          "title": "",
+          "description": ""
+        }
+      ],
+      "input_output": {
+        "input": {
+          "methods": [
+            "GET",
+            "POST"
+          ],
+          "content_type": "application/json",
+          "input_prompt": {
+            "chat_test": {
+              "endpoint": "/apigenagent",
+              "method": "POST",
+              "request_body": {
+                "message": ""
+              }
+            }
+          },
+          "input_parameters": {
+            "required": [
+              {
+                "name": "input",
+                "type": "String",
+                "description": "The natural language query or instruction sent by the user to the agent. It defines what the agent should generate or process (e.g., API structure, recommendations, analysis)."
+              }
+            ],
+            "optional": [
+              {
+                "name": "",
+                "type": "",
+                "description": "",
+                "pattern": "",
+                "default": "",
+                "schema": "",
+                "min": "",
+                "max": ""
+              }
+            ]
+          }
+        },
+        "output": {
+          "output_schema": {
+            "type": "",
+            "properties": {
+              "response": {
+                "type": "string",
+                "description": ""
+              },
+              "metadata": {
+                "type": "",
+                "description": ""
+              }
+            },
+            "required": [
+              "response"
+            ]
+          }
+        }
+      },
+      "agentdetails": {
+        "url": "https://reinvention-marketplace.gvsmb.com/apigenagent",
+        "method": "POST"
+      },
+      "agentcarddetails": {
+        "agentAsA2A": {
+          "enabled": true,
+          "server": {
+            "agent_card_path_url": "https://reinvention-marketplace.gvsmb.com/apigenagent/.well-known/agent-card.json",
+            "authentication": {
+              "enabled": true,
+              "type": "oauth",
+              "headers": {
+                "Content-Type": "application/json"
+              }
+            }
+          }
+        }
+      }
+    },
+    "status": "active",
+    "enabled": true,
+    "is_active": true,
+    "registered_at": null
   }
 ]

@@ -23,6 +23,7 @@ import os
 import sys
 import argparse
 import json
+import uuid
 from pathlib import Path
 
 
@@ -204,6 +205,7 @@ def load_sample_data(config, load_samples=True):
     config_dir = Path(__file__).parent.parent / "config"
     tenant_config_file = config_dir / "sample_tenant_configs.json"
     agents_config_file = config_dir / "sample_agents.json"
+    context_builder_config_file = config_dir / "context_builder_config.json"
 
     print(f"📂 Looking for config files in: {config_dir}")
 
@@ -247,7 +249,6 @@ def load_sample_data(config, load_samples=True):
                     "tenant_id": tenant.get("tenant_id"),
                     "tenant_name": tenant.get("tenant_name"),
                     "litellm_proxy_url": tenant.get("litellm_proxy_url"),
-                    "litellm_api_key": tenant.get("litellm_api_key"),
                     "mcp_server_urls": _json_dumps(tenant.get("mcp_server_urls", [])),
                     "enable_fallback_agent": tenant.get("enable_fallback_agent", True),
                     "fallback_agent_id": tenant.get("fallback_agent_id"),
@@ -269,7 +270,6 @@ def load_sample_data(config, load_samples=True):
                     "tenant_id",
                     "tenant_name",
                     "litellm_proxy_url",
-                    "litellm_api_key",
                     "mcp_server_urls",
                     "enable_fallback_agent",
                     "fallback_agent_id",
@@ -302,12 +302,11 @@ def load_sample_data(config, load_samples=True):
                 cursor.execute(
                     """
                     INSERT INTO ih_tenant_configs 
-                    (tenant_id, tenant_name, litellm_proxy_url, litellm_api_key, llm_cache_config, mcp_server_urls, enable_fallback_agent, fallback_agent_id, enable_secondary_agents, max_secondary_agents, allowed_models)
-                    VALUES (%(tenant_id)s, %(tenant_name)s, %(litellm_proxy_url)s, %(litellm_api_key)s, %(llm_cache_config)s, %(mcp_server_urls)s, %(enable_fallback_agent)s, %(fallback_agent_id)s, %(enable_secondary_agents)s, %(max_secondary_agents)s, %(allowed_models)s)
+                    (tenant_id, tenant_name, litellm_proxy_url, llm_cache_config, mcp_server_urls, enable_fallback_agent, fallback_agent_id, enable_secondary_agents, max_secondary_agents, allowed_models)
+                    VALUES (%(tenant_id)s, %(tenant_name)s, %(litellm_proxy_url)s, %(llm_cache_config)s, %(mcp_server_urls)s, %(enable_fallback_agent)s, %(fallback_agent_id)s, %(enable_secondary_agents)s, %(max_secondary_agents)s, %(allowed_models)s)
                     ON CONFLICT (tenant_id) DO UPDATE SET
                         tenant_name = EXCLUDED.tenant_name,
                         litellm_proxy_url = EXCLUDED.litellm_proxy_url,
-                        litellm_api_key = EXCLUDED.litellm_api_key,
                         llm_cache_config = EXCLUDED.llm_cache_config,
                         mcp_server_urls = EXCLUDED.mcp_server_urls,
                         enable_fallback_agent = EXCLUDED.enable_fallback_agent,
@@ -432,6 +431,110 @@ def load_sample_data(config, load_samples=True):
             print(f"✅ Loaded {len(agents)} agent(s)")
         else:
             print(f"⚠️  Agent config file not found: {agents_config_file}")
+
+        # Load Context Builder configuration (settings + sources)
+        if context_builder_config_file.exists():
+            print(
+                f"🧭 Loading context builder config from {context_builder_config_file.name}..."
+            )
+            with open(context_builder_config_file) as f:
+                cb_config = json.load(f)
+
+            cb_tenant_id = os.getenv("CONTEXT_BUILDER_TENANT_ID", "ihtenant1")
+
+            cursor.execute(
+                """
+                INSERT INTO ih_context_builder_configs (
+                    tenant_id, enabled, retrieval_strategy, max_context_chars,
+                    fallback_to_llm_only, retrieval_triggers, project_context, chat_context
+                ) VALUES (
+                    %(tenant_id)s, %(enabled)s, %(retrieval_strategy)s, %(max_context_chars)s,
+                    %(fallback_to_llm_only)s, CAST(%(retrieval_triggers)s AS jsonb),
+                    CAST(%(project_context)s AS jsonb), CAST(%(chat_context)s AS jsonb)
+                )
+                ON CONFLICT (tenant_id) DO UPDATE SET
+                    enabled = EXCLUDED.enabled,
+                    retrieval_strategy = EXCLUDED.retrieval_strategy,
+                    max_context_chars = EXCLUDED.max_context_chars,
+                    fallback_to_llm_only = EXCLUDED.fallback_to_llm_only,
+                    retrieval_triggers = EXCLUDED.retrieval_triggers,
+                    project_context = EXCLUDED.project_context,
+                    chat_context = EXCLUDED.chat_context
+                """,
+                {
+                    "tenant_id": cb_tenant_id,
+                    "enabled": cb_config.get("enabled", True),
+                    "retrieval_strategy": cb_config.get("retrieval_strategy", "priority"),
+                    "max_context_chars": cb_config.get("max_context_chars", 30000),
+                    "fallback_to_llm_only": cb_config.get("fallback_to_llm_only", True),
+                    "retrieval_triggers": _json_dumps(cb_config.get("retrieval_triggers")),
+                    "project_context": _json_dumps(cb_config.get("project_context")),
+                    "chat_context": _json_dumps(cb_config.get("chat_context")),
+                },
+            )
+
+            cb_sources = cb_config.get("context_sources", [])
+            for source in cb_sources:
+                cursor.execute(
+                    """
+                    INSERT INTO ih_context_builder_sources (
+                        id, tenant_id, name, enabled, priority, ask_mode, event_source,
+                        requires_synthesis, applicable_phases, enterprise_memory
+                    ) VALUES (
+                        %(id)s, %(tenant_id)s, %(name)s, %(enabled)s, %(priority)s,
+                        %(ask_mode)s, %(event_source)s, %(requires_synthesis)s,
+                        %(applicable_phases)s, CAST(%(enterprise_memory)s AS jsonb)
+                    )
+                    ON CONFLICT (tenant_id, name) DO UPDATE SET
+                        enabled = EXCLUDED.enabled,
+                        priority = EXCLUDED.priority,
+                        ask_mode = EXCLUDED.ask_mode,
+                        event_source = EXCLUDED.event_source,
+                        requires_synthesis = EXCLUDED.requires_synthesis,
+                        applicable_phases = EXCLUDED.applicable_phases,
+                        enterprise_memory = EXCLUDED.enterprise_memory
+                    """,
+                    {
+                        "id": str(uuid.uuid4()),
+                        "tenant_id": cb_tenant_id,
+                        "name": source.get("name"),
+                        "enabled": source.get("enabled", True),
+                        "priority": source.get("priority", 1),
+                        "ask_mode": source.get("askMode", source.get("ask_mode", False)),
+                        "event_source": source.get(
+                            "eventSource", source.get("event_source")
+                        ),
+                        "requires_synthesis": source.get("requires_synthesis", False),
+                        "applicable_phases": source.get("applicable_phases"),
+                        "enterprise_memory": _json_dumps(
+                            source.get("enterprise_memory", {})
+                        ),
+                    },
+                )
+
+            # Prune sources no longer present in the config for this tenant.
+            desired_source_names = [
+                s.get("name") for s in cb_sources if s.get("name")
+            ]
+            if desired_source_names:
+                cursor.execute(
+                    """
+                    DELETE FROM ih_context_builder_sources
+                    WHERE tenant_id = %s AND NOT (name = ANY(%s::text[]))
+                    """,
+                    (cb_tenant_id, desired_source_names),
+                )
+            else:
+                cursor.execute(
+                    "DELETE FROM ih_context_builder_sources WHERE tenant_id = %s",
+                    (cb_tenant_id,),
+                )
+            conn.commit()
+            print(f"✅ Loaded context builder config ({len(cb_sources)} source(s))")
+        else:
+            print(
+                f"⚠️  Context builder config file not found: {context_builder_config_file}"
+            )
 
         # Exact sync: remove rows that are no longer present in config files.
         desired_agent_ids = [a.get("agent_id") for a in agents if a.get("agent_id")]

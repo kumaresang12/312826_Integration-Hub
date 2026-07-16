@@ -100,6 +100,7 @@ class MockConfigAdapter(DatabaseAdapter):
         for config_data in configs:
             if config_data.get("tenant_id") == tenant_id:
                 try:
+                    config_data = {**config_data, "litellm_api_key": os.getenv("LITELLM_API_KEY")}
                     tenant_config = TenantConfig(**config_data)
                     logger.info(f"Retrieved tenant config from mock: {tenant_id}")
                     return tenant_config
@@ -121,6 +122,7 @@ class MockConfigAdapter(DatabaseAdapter):
         result = []
         for config_data in configs:
             try:
+                config_data = {**config_data, "litellm_api_key": os.getenv("LITELLM_API_KEY")}
                 result.append(TenantConfig(**config_data))
             except Exception as e:
                 logger.error(f"Error parsing mock tenant config: {e}")

@@ -112,6 +112,22 @@ class EnterpriseMemorySourceConfig(BaseModel):
         default=False,
         description="When True, the EM API is called with arc_retrieval=true to enable ARC entity resolution (companion_summary + companion_data).",
     )
+    genwiz_retrieval: bool = Field(
+        default=False,
+        description="When True, calls the Genwizard ACN OpenAI search endpoint instead of Enterprise Memory.",
+    )
+    genwiz_auth_token_url: str | None = Field(
+        default=None,
+        description="Genwizard authentication endpoint URL (POST username/password to obtain apiToken).",
+    )
+    genwiz_auth_username_env_var: str = Field(
+        default="GENWIZ_USERNAME",
+        description="Name of the environment variable holding the Genwiz username credential.",
+    )
+    genwiz_auth_password_env_var: str = Field(
+        default="GENWIZ_PASSWORD",
+        description="Name of the environment variable holding the Genwiz password credential.",
+    )
 
 
 # ---------------------------------------------------------------------------

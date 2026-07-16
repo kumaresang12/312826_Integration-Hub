@@ -60,9 +60,31 @@ TOKEN_AUDIENCE: str = os.getenv(
     "KEYCLOAK_TOKEN_AUDIENCE", "integration-hub-backend-core"
 )
 
-# Hub's own service client — used ONLY for token exchange, not for audience validation
+# Hub's own service client — fallback used for token exchange when no azp-specific entry is found
 CLIENT_ID: str = os.getenv("KEYCLOAK_CLIENT_ID", "canvas-backend-core")
 CLIENT_SECRET: str = os.getenv("KEYCLOAK_CLIENT_SECRET", "")
+
+
+def _get_client_credentials(azp: str) -> tuple[str, str]:
+    """Resolve (client_id, client_secret) for the given *azp* claim.
+
+    Looks for ``{PREFIX}_KEYCLOAK_CLIENT_ID`` / ``{PREFIX}_KEYCLOAK_CLIENT_SECRET``
+    env vars where PREFIX is the ``azp`` value with hyphens replaced by underscores
+    and converted to uppercase.  Falls back to ``KEYCLOAK_CLIENT_ID`` /
+    ``KEYCLOAK_CLIENT_SECRET`` when no azp-specific vars are set.
+
+    Example::
+
+        azp = 'canvas-backend-core'
+        prefix = 'CANVAS_BACKEND_CORE'
+        # looks for CANVAS_BACKEND_CORE_KEYCLOAK_CLIENT_ID and
+        # CANVAS_BACKEND_CORE_KEYCLOAK_CLIENT_SECRET
+    """
+    prefix = azp.replace("-", "_").upper()
+    return (
+        os.getenv(f"{prefix}_KEYCLOAK_CLIENT_ID") or CLIENT_ID,
+        os.getenv(f"{prefix}_KEYCLOAK_CLIENT_SECRET") or CLIENT_SECRET,
+    )
 
 # Comma-separated list of downstream service client IDs that IH is allowed to exchange tokens for.
 # e.g. TOKEN_EXCHANGE_AUDIENCES=ent-mem-backend-core,tools-backend-core
@@ -267,10 +289,21 @@ def exchange_token(subject_token: str, audience: str) -> str:
                                   ``KEYCLOAK_CLIENT_SECRET`` is not configured.
         requests.RequestException: On network or Keycloak errors.
     """
-    if not CLIENT_SECRET:
+    # Extract azp from the subject token (unverified — token already validated upstream)
+    try:
+        _unverified = jwt.decode(
+            subject_token, algorithms=ALGORITHMS, options={"verify_signature": False}
+        )
+        _azp = _unverified.get("azp", "")
+    except Exception:
+        _azp = ""
+    client_id, client_secret = _get_client_credentials(_azp)
+
+    if not client_secret:
         raise ValueError(
-            "KEYCLOAK_CLIENT_SECRET is not set. "
-            "Configure it in the environment before calling exchange_token()."
+            f"No client secret found for azp '{_azp}'. "
+            f"Set {_azp.replace('-', '_').upper()}_KEYCLOAK_CLIENT_SECRET "
+            "or KEYCLOAK_CLIENT_SECRET."
         )
 
     if audience not in TOKEN_EXCHANGE_AUDIENCES:
@@ -281,16 +314,17 @@ def exchange_token(subject_token: str, audience: str) -> str:
 
     logger.info(
         "exchange_token: initiating OBO token exchange — "
-        "client: %s → target audience: %s, endpoint: %s",
-        CLIENT_ID,
+        "azp: %s, client: %s → target audience: %s, endpoint: %s",
+        _azp,
+        client_id,
         audience,
         TOKEN_ENDPOINT,
     )
 
     data = {
         "grant_type": "urn:ietf:params:oauth:grant-type:token-exchange",
-        "client_id": CLIENT_ID,
-        "client_secret": CLIENT_SECRET,
+        "client_id": client_id,
+        "client_secret": client_secret,
         "subject_token": subject_token,
         "subject_token_type": "urn:ietf:params:oauth:token-type:access_token",
         "requested_token_type": "urn:ietf:params:oauth:token-type:access_token",
@@ -320,8 +354,9 @@ def exchange_token(subject_token: str, audience: str) -> str:
             )
 
         logger.info(
-            "Token exchange successful — client: %s → audience: %s",
-            CLIENT_ID,
+            "Token exchange successful — azp: %s, client: %s → audience: %s",
+            _azp,
+            client_id,
             audience,
         )
         return new_token

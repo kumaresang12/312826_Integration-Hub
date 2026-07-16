@@ -22,8 +22,10 @@ import json
 import logging
 import os
 import re
+import time
 import uuid
 from collections import OrderedDict
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Optional
 from urllib.parse import urlparse
@@ -56,6 +58,18 @@ logger = logging.getLogger(__name__)
 # ---------------------------------------------------------------------------
 
 _ENV_VAR_PATTERN = re.compile(r"\$\{(\w+)\}")
+
+# When MOCK_CONFIG=true the Context Builder config is read from the local JSON
+# file (config/context_builder_config.json); otherwise it is loaded from the
+# Postgres/RDS tables (ih_context_builder_configs + ih_context_builder_sources).
+_MOCK_MODE = os.getenv("MOCK_CONFIG", "false").lower().strip() == "true"
+
+# Tenant whose Context Builder config is loaded in DB mode. The historical
+# config was global; this preserves that behaviour by defaulting to a single
+# tenant while allowing per-tenant configs to be selected explicitly.
+_DEFAULT_TENANT_ID = os.getenv(
+    "CONTEXT_BUILDER_TENANT_ID", os.getenv("DEFAULT_TENANT_ID", "ihtenant1")
+)
 
 
 def _interpolate_env_vars(raw: str) -> str:
@@ -96,15 +110,33 @@ def _interpolate_env_vars(raw: str) -> str:
     return interpolated
 
 
-def load_context_builder_config() -> ContextBuilderConfig:
+def load_context_builder_config(
+    tenant_id: str | None = None,
+) -> ContextBuilderConfig:
     """Load and validate the Context Builder configuration.
+
+    Two backing stores are supported, selected by the ``MOCK_CONFIG`` env var:
+
+      * ``MOCK_CONFIG=true``  — read from the local JSON file
+        (``config/context_builder_config.json``). Used for local/dev.
+      * ``MOCK_CONFIG=false`` — read from Postgres/RDS
+        (``ih_context_builder_configs`` + ``ih_context_builder_sources``),
+        scoped to *tenant_id* (defaults to ``CONTEXT_BUILDER_TENANT_ID``).
+
+    In both cases ``${VAR}`` placeholders in string values are interpolated
+    from the environment before pydantic validation.
+    """
+    if _MOCK_MODE:
+        return _load_config_from_file()
+    return _load_config_from_db(tenant_id or _DEFAULT_TENANT_ID)
+
+
+def _load_config_from_file() -> ContextBuilderConfig:
+    """Load the Context Builder config from the local JSON file (mock mode).
 
     Resolution order:
       1. ``CONTEXT_BUILDER_CONFIG_PATH`` env var (absolute or relative to cwd).
       2. ``config/context_builder_config.json`` relative to the project root.
-
-    Environment variable placeholders (``${VAR}``) in string values are
-    interpolated before JSON parsing.
     """
     config_path = os.getenv("CONTEXT_BUILDER_CONFIG_PATH", "")
     if not config_path:
@@ -131,7 +163,7 @@ def load_context_builder_config() -> ContextBuilderConfig:
 
     config = ContextBuilderConfig(**data)
     logger.info(
-        "[CONTEXT_BUILDER] Config loaded — enabled=%s, strategy=%s, sources=%d",
+        "[CONTEXT_BUILDER] Config loaded from file — enabled=%s, strategy=%s, sources=%d",
         config.enabled,
         config.retrieval_strategy.value,
         len(config.context_sources),
@@ -139,9 +171,127 @@ def load_context_builder_config() -> ContextBuilderConfig:
     return config
 
 
+def _load_config_from_db(tenant_id: str) -> ContextBuilderConfig:
+    """Assemble the Context Builder config from the RDS/Postgres tables.
+
+    Reads the single settings row for *tenant_id* plus its ordered source rows
+    and reassembles the same structure the JSON file produces, then runs the
+    shared ``${VAR}`` interpolation before pydantic validation. Falls back to
+    ``ContextBuilderConfig()`` defaults if the tenant has no settings row or a
+    database error occurs.
+    """
+    # Lazy import keeps mock mode free of any DB dependency.
+    from tenantconfig.database import (
+        ContextBuilderConfigTable,
+        ContextBuilderSourceTable,
+        SessionLocal,
+    )
+
+    session = SessionLocal()
+    try:
+        settings = (
+            session.query(ContextBuilderConfigTable)
+            .filter(ContextBuilderConfigTable.tenant_id == tenant_id)
+            .one_or_none()
+        )
+        if settings is None:
+            logger.warning(
+                "[CONTEXT_BUILDER] No config row for tenant_id=%s — using defaults",
+                tenant_id,
+            )
+            return ContextBuilderConfig()
+
+        source_rows = (
+            session.query(ContextBuilderSourceTable)
+            .filter(ContextBuilderSourceTable.tenant_id == tenant_id)
+            .order_by(ContextBuilderSourceTable.priority.asc())
+            .all()
+        )
+
+        context_sources: list[dict] = []
+        for row in source_rows:
+            source: dict = {
+                "name": row.name,
+                "enabled": row.enabled,
+                "ask_mode": row.ask_mode,
+                "priority": row.priority,
+                "requires_synthesis": row.requires_synthesis,
+                "enterprise_memory": row.enterprise_memory or {},
+            }
+            if row.event_source is not None:
+                source["event_source"] = row.event_source
+            if row.applicable_phases:
+                source["applicable_phases"] = list(row.applicable_phases)
+            context_sources.append(source)
+
+        data: dict = {
+            "enabled": settings.enabled,
+            "retrieval_strategy": settings.retrieval_strategy,
+            "max_context_chars": settings.max_context_chars,
+            "fallback_to_llm_only": settings.fallback_to_llm_only,
+            "context_sources": context_sources,
+        }
+        if settings.retrieval_triggers is not None:
+            data["retrieval_triggers"] = settings.retrieval_triggers
+        if settings.project_context is not None:
+            data["project_context"] = settings.project_context
+        if settings.chat_context is not None:
+            data["chat_context"] = settings.chat_context
+    except Exception as exc:  # noqa: BLE001 — fail soft to defaults
+        logger.error(
+            "[CONTEXT_BUILDER] Failed to load config from DB for tenant_id=%s: %s "
+            "— using defaults",
+            tenant_id,
+            exc,
+        )
+        return ContextBuilderConfig()
+    finally:
+        session.close()
+
+    # Reuse the JSON-text interpolation so ${VAR} placeholders stored in the
+    # DB (e.g. base_url, similarity_percentage) resolve identically to the file.
+    interpolated = _interpolate_env_vars(json.dumps(data))
+    data = json.loads(interpolated)
+
+    config = ContextBuilderConfig(**data)
+    logger.info(
+        "[CONTEXT_BUILDER] Config loaded from DB (tenant_id=%s) — enabled=%s, "
+        "strategy=%s, sources=%d",
+        tenant_id,
+        config.enabled,
+        config.retrieval_strategy.value,
+        len(config.context_sources),
+    )
+    return config
+
+
+
 # ---------------------------------------------------------------------------
 # Journey phase detection
 # ---------------------------------------------------------------------------
+
+
+def _has_execution_payload_in_messages(messages) -> bool:
+    """Return True when any assistant message embeds an EXECUTION_PAYLOAD block.
+
+    Used to detect journeys created via external API (create_journey) where a
+    plan has been generated and shown in the conversation but was never formally
+    attached to Temporal state via attach_plan(), leaving wf.plan=None even
+    though a real plan exists in the conversation context.
+    """
+    for msg in (messages or []):
+        if getattr(msg, "role", None) != "assistant":
+            continue
+        content = getattr(msg, "content", None) or ""
+        if isinstance(content, list):
+            content = " ".join(
+                block.get("text", "")
+                for block in content
+                if isinstance(block, dict)
+            )
+        if "<!-- EXECUTION_PAYLOAD" in content:
+            return True
+    return False
 
 
 def detect_journey_phase(
@@ -222,6 +372,19 @@ def detect_journey_phase(
                 "plan already exists even though plan field is None)",
                 workflow.id,
                 workflow.state.value,
+            )
+            return JourneyPhase.REFINED_JOURNEY
+        # Journey created via external create_journey API: the plan was generated
+        # and shown in the conversation (EXECUTION_PAYLOAD comment present) but
+        # attach_plan() was never called so wf.plan is still None in Temporal.
+        # Treat as REFINED_JOURNEY to avoid triggering Method One retrieval and
+        # to allow the LLM to modify the existing plan correctly.
+        if messages and _has_execution_payload_in_messages(messages):
+            logger.info(
+                "[PHASE_DETECT] → REFINED_JOURNEY (workflow=%s — EXECUTION_PAYLOAD "
+                "found in conversation messages; plan shown but wf.plan is None in "
+                "Temporal state, likely created via external API)",
+                "None" if workflow is None else workflow.id,
             )
             return JourneyPhase.REFINED_JOURNEY
         logger.info(
@@ -314,8 +477,9 @@ class ContextBuilderService:
       2. ``build_context(...)``     — summarise query → retrieve → merge → format.
     """
 
-    def __init__(self, config: ContextBuilderConfig | None = None):
-        self._config = config or load_context_builder_config()
+    def __init__(self, config: ContextBuilderConfig | None = None, tenant_id: str | None = None):
+        self._tenant_id = tenant_id
+        self._config = config or load_context_builder_config(tenant_id)
         # Cache for project document context keyed by frozenset of ingestion IDs.
         # Once retrieved, project documents don't change mid-conversation, so we
         # avoid redundant EM API calls on subsequent turns.
@@ -325,6 +489,10 @@ class ContextBuilderService:
         # Shared aiohttp session reused across synthesis LLM calls (avoids
         # per-call TCP handshake overhead).
         self._aiohttp_session: aiohttp.ClientSession | None = None
+        # Genwiz token cache: maps auth_token_url -> (token, expires_at_epoch).
+        # Tokens are re-fetched automatically when expired (60s safety buffer).
+        self._genwiz_token_cache: dict[str, tuple[str, float]] = {}
+        self._genwiz_token_lock = asyncio.Lock()
 
     async def _get_aiohttp_session(self) -> aiohttp.ClientSession:
         """Return the shared aiohttp session, creating it lazily if needed."""
@@ -338,8 +506,8 @@ class ContextBuilderService:
         return self._config
 
     def reload_config(self) -> None:
-        """Hot-reload configuration from disk."""
-        self._config = load_context_builder_config()
+        """Hot-reload configuration from the active backing store."""
+        self._config = load_context_builder_config(self._tenant_id)
 
     # -- gate ----------------------------------------------------------------
 
@@ -2290,6 +2458,229 @@ class ContextBuilderService:
 
     # -- single-source retrieval ---------------------------------------------
 
+    # -- Genwizard ACN OpenAI retrieval helpers -----------------------------
+
+    async def _genwiz_fetch_token(
+        self,
+        auth_token_url: str,
+        username_env_var: str,
+        password_env_var: str,
+    ) -> str:
+        """Fetch a fresh Genwiz apiToken from the auth endpoint.
+
+        Credentials are read from environment variables at call time and
+        never stored.  The returned token is cached by the caller.
+        """
+        username = os.environ.get(username_env_var, "")
+        password = os.environ.get(password_env_var, "")
+        if not username or not password:
+            raise RuntimeError(
+                f"[GENWIZ] Credentials not set — expected env vars "
+                f"{username_env_var!r} and {password_env_var!r}."
+            )
+        payload = {"username": username, "password": password}
+        logger.info("[GENWIZ] Fetching token from %s", auth_token_url)
+        async with aiohttp.ClientSession() as session:
+            async with session.post(
+                auth_token_url,
+                json=payload,
+                headers={"Content-Type": "application/json"},
+                allow_redirects=True,
+                timeout=aiohttp.ClientTimeout(total=30),
+            ) as resp:
+                if resp.status != 200:
+                    body = await resp.text()
+                    raise RuntimeError(
+                        f"[GENWIZ] Auth API returned HTTP {resp.status}: {body[:300]}"
+                    )
+                data = await resp.json()
+
+        raw_token = data.get("token")
+        if not raw_token:
+            raise RuntimeError(
+                f"[GENWIZ] Auth response missing 'token' field: {str(data)[:200]}"
+            )
+        expiration_str = data.get("expirationDate", "")
+        try:
+            # Format: DD-MM-YYYYTHH:MM:SSZ  (day-first, Z suffix = UTC)
+            expiry_dt = datetime.strptime(expiration_str, "%d-%m-%YT%H:%M:%SZ").replace(
+                tzinfo=timezone.utc
+            )
+            expires_at = expiry_dt.timestamp() - 60  # 60 s safety buffer
+        except (ValueError, TypeError):
+            logger.warning(
+                "[GENWIZ] Could not parse expirationDate %r — using 50-min TTL fallback",
+                expiration_str,
+            )
+            expires_at = time.time() + 3000  # 50 min fallback TTL
+
+        self._genwiz_token_cache[auth_token_url] = (raw_token, expires_at)
+        logger.info(
+            "[GENWIZ] Token fetched and cached (expires ~%s UTC)",
+            datetime.fromtimestamp(expires_at, tz=timezone.utc).isoformat(),
+        )
+        return raw_token
+
+    async def _genwiz_get_token(self, em: "EnterpriseMemorySourceConfig") -> str:
+        """Return a valid Genwiz apiToken, re-fetching if expired."""
+        auth_url = em.genwiz_auth_token_url
+        if not auth_url:
+            raise RuntimeError(
+                "[GENWIZ] genwiz_auth_token_url is not configured for this source."
+            )
+        cached = self._genwiz_token_cache.get(auth_url)
+        if cached:
+            token, expires_at = cached
+            if time.time() < expires_at:
+                return token
+        async with self._genwiz_token_lock:
+            # Double-check after acquiring lock (another coroutine may have refreshed)
+            cached = self._genwiz_token_cache.get(auth_url)
+            if cached:
+                token, expires_at = cached
+                if time.time() < expires_at:
+                    return token
+            return await self._genwiz_fetch_token(
+                auth_url,
+                em.genwiz_auth_username_env_var,
+                em.genwiz_auth_password_env_var,
+            )
+
+    _GENWIZ_CONFIDENCE_RE = re.compile(r"\(Confidence:(\d+)%\)", re.IGNORECASE)
+    # Matches the trailing "Source:XXX (Confidence:N%)" annotation the Genwiz API
+    # appends to every result — including valid responses where the data came from
+    # a live DB query rather than a stored document (Source:None, Confidence:0%).
+    # Stripping it prevents false knowledge-gap detection.
+    _GENWIZ_SOURCE_SUFFIX_RE = re.compile(
+        r"\n?Source:[^\n]*\(Confidence:\d+%\)\s*$", re.IGNORECASE
+    )
+
+    async def _retrieve_from_genwiz(
+        self,
+        source: "ContextSourceConfig",
+        search_query: str,
+    ) -> "RetrievedContext":
+        """Call the Genwizard ACN OpenAI search endpoint.
+
+        Endpoint: POST {em.base_url}
+        Auth: apiToken header obtained via username/password token exchange.
+        Request: { "question": search_query, "index": em.classification_context }
+        Response: { "result": [...], "followup_questions": [...], "filter_suggestions": {...} }
+
+        The ``result`` array items are mapped to the standard chunk format so
+        the rest of the context builder pipeline (formatting, gap detection,
+        similarity checks) works without modification.
+        """
+        em = source.enterprise_memory
+        try:
+            api_token = await self._genwiz_get_token(em)
+        except Exception as exc:
+            logger.error("[GENWIZ] Token acquisition failed for '%s': %s", source.name, exc)
+            return RetrievedContext(
+                source_name=source.name,
+                classification_context=em.classification_context,
+                search_query=search_query,
+                error=str(exc),
+            )
+
+        url = em.base_url
+        payload = {"question": search_query, "index": em.classification_context}
+        headers = {
+            "Content-Type": "application/json",
+            "apiToken": api_token,
+        }
+        logger.info(
+            "[GENWIZ] Calling search API — url=%s, index=%s, query=%s",
+            url,
+            em.classification_context,
+            search_query[:300],
+        )
+        try:
+            async with aiohttp.ClientSession() as session:
+                async with session.post(
+                    url,
+                    json=payload,
+                    headers=headers,
+                    allow_redirects=True,
+                    timeout=aiohttp.ClientTimeout(total=em.timeout),
+                ) as resp:
+                    if resp.status != 200:
+                        body = await resp.text()
+                        logger.error(
+                            "[GENWIZ] Search API error for '%s': %d — %s",
+                            source.name,
+                            resp.status,
+                            body[:300],
+                        )
+                        return RetrievedContext(
+                            source_name=source.name,
+                            classification_context=em.classification_context,
+                            search_query=search_query,
+                            error=f"HTTP {resp.status}",
+                        )
+                    data = await resp.json()
+
+            results: list[str] = data.get("result", [])
+            if not isinstance(results, list):
+                results = [str(results)]
+
+            chunks: list[dict] = []
+            for item in results:
+                text = str(item)
+                match = self._GENWIZ_CONFIDENCE_RE.search(text)
+                confidence = int(match.group(1)) if match else 100
+                chunks.append({"chunk_text": text, "similarity_percentage": confidence})
+
+            # Strip the trailing "Source:XXX (Confidence:N%)" annotation before
+            # using the first result as llm_response.  The API always appends this
+            # suffix — even for valid, substantive answers (Confidence:0% means the
+            # data came from a DB lookup, NOT that the answer is a knowledge gap).
+            # After stripping, an empty or blank response signals a real gap.
+            first_result_clean: str | None = None
+            if results:
+                first_result_clean = self._GENWIZ_SOURCE_SUFFIX_RE.sub("", results[0]).strip()
+                if not first_result_clean:
+                    first_result_clean = None  # triggers gap path
+
+            logger.info(
+                "[GENWIZ] '%s' returned %d result(s), llm_response_len=%s",
+                source.name,
+                len(chunks),
+                len(first_result_clean) if first_result_clean else 0,
+            )
+            return RetrievedContext(
+                source_name=source.name,
+                classification_context=em.classification_context,
+                chunks=chunks,
+                total_results=len(chunks),
+                search_query=search_query,
+                llm_response=first_result_clean,
+            )
+
+        except asyncio.TimeoutError:
+            logger.error("[GENWIZ] Timeout calling search API for '%s'", source.name)
+            return RetrievedContext(
+                source_name=source.name,
+                classification_context=em.classification_context,
+                search_query=search_query,
+                error="timeout",
+            )
+        except Exception as exc:
+            logger.error(
+                "[GENWIZ] Error calling search API for '%s': %s",
+                source.name,
+                exc,
+                exc_info=True,
+            )
+            return RetrievedContext(
+                source_name=source.name,
+                classification_context=em.classification_context,
+                search_query=search_query,
+                error=str(exc),
+            )
+
+    # -- Enterprise Memory retrieval ----------------------------------------
+
     async def _retrieve_from_source(
         self,
         source: ContextSourceConfig,
@@ -2309,6 +2700,12 @@ class ContextBuilderService:
         When *source_id* is provided (mapped from project_id) it is also included.
         """
         em = source.enterprise_memory
+
+        # Genwiz ACN OpenAI search — completely different endpoint and auth;
+        # short-circuit before the standard EM path.
+        if em.genwiz_retrieval:
+            return await self._retrieve_from_genwiz(source, search_query)
+
         url = f"{em.base_url.rstrip('/')}/v1/retrieval"
 
         # Validate optional headers before sending to EM
