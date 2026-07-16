@@ -112,7 +112,9 @@ class AgentRegistryRepository:
             logger.error(f"Mock agents file not found: {self._agents_file}")
             return []
         try:
-            with open(self._agents_file, "r") as f:
+            # utf-8-sig automatically strips a UTF-8 BOM (\xef\xbb\xbf) if present,
+            # which some editors (Notepad, VS Code) add when saving JSON files.
+            with open(self._agents_file, "r", encoding="utf-8-sig") as f:
                 data = json.load(f)
             return data if isinstance(data, list) else [data]
         except (json.JSONDecodeError, IOError) as e:
