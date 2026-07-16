@@ -54,7 +54,6 @@ class TenantConfigTable(Base):
     tenant_id = Column(String, primary_key=True)
     tenant_name = Column(String, nullable=False)
     litellm_proxy_url = Column(String, nullable=False)
-    litellm_api_key = Column(String, nullable=True)
     llm_cache_config = Column(
         JSONB, nullable=True
     )  # Single JSON object for LLM cache settings

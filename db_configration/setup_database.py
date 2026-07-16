@@ -249,7 +249,6 @@ def load_sample_data(config, load_samples=True):
                     "tenant_id": tenant.get("tenant_id"),
                     "tenant_name": tenant.get("tenant_name"),
                     "litellm_proxy_url": tenant.get("litellm_proxy_url"),
-                    "litellm_api_key": tenant.get("litellm_api_key"),
                     "mcp_server_urls": _json_dumps(tenant.get("mcp_server_urls", [])),
                     "enable_fallback_agent": tenant.get("enable_fallback_agent", True),
                     "fallback_agent_id": tenant.get("fallback_agent_id"),
@@ -271,7 +270,6 @@ def load_sample_data(config, load_samples=True):
                     "tenant_id",
                     "tenant_name",
                     "litellm_proxy_url",
-                    "litellm_api_key",
                     "mcp_server_urls",
                     "enable_fallback_agent",
                     "fallback_agent_id",
@@ -304,12 +302,11 @@ def load_sample_data(config, load_samples=True):
                 cursor.execute(
                     """
                     INSERT INTO ih_tenant_configs 
-                    (tenant_id, tenant_name, litellm_proxy_url, litellm_api_key, llm_cache_config, mcp_server_urls, enable_fallback_agent, fallback_agent_id, enable_secondary_agents, max_secondary_agents, allowed_models)
-                    VALUES (%(tenant_id)s, %(tenant_name)s, %(litellm_proxy_url)s, %(litellm_api_key)s, %(llm_cache_config)s, %(mcp_server_urls)s, %(enable_fallback_agent)s, %(fallback_agent_id)s, %(enable_secondary_agents)s, %(max_secondary_agents)s, %(allowed_models)s)
+                    (tenant_id, tenant_name, litellm_proxy_url, llm_cache_config, mcp_server_urls, enable_fallback_agent, fallback_agent_id, enable_secondary_agents, max_secondary_agents, allowed_models)
+                    VALUES (%(tenant_id)s, %(tenant_name)s, %(litellm_proxy_url)s, %(llm_cache_config)s, %(mcp_server_urls)s, %(enable_fallback_agent)s, %(fallback_agent_id)s, %(enable_secondary_agents)s, %(max_secondary_agents)s, %(allowed_models)s)
                     ON CONFLICT (tenant_id) DO UPDATE SET
                         tenant_name = EXCLUDED.tenant_name,
                         litellm_proxy_url = EXCLUDED.litellm_proxy_url,
-                        litellm_api_key = EXCLUDED.litellm_api_key,
                         llm_cache_config = EXCLUDED.llm_cache_config,
                         mcp_server_urls = EXCLUDED.mcp_server_urls,
                         enable_fallback_agent = EXCLUDED.enable_fallback_agent,
