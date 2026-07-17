@@ -38,6 +38,7 @@ from helpers.stream_response_builder import StreamResponseBuilder, summarize_thi
 from utils.control_team_event_emitter import (
     emit_control_team_event,
 )
+from utils.locale import build_locale_instruction, resolve_locale, t
 from models.chat_completion import (
     AgenticState,
     ChatCompletionRequest,
@@ -704,6 +705,36 @@ class JourneyBuilderService:
                 except Exception:
                     pass
         self._doc_processor.inject_passthrough_prompt(request)
+        self._apply_locale_instruction(request)
+
+    @staticmethod
+    def _apply_locale_instruction(request: ChatCompletionRequest) -> None:
+        """Append a language directive to the system prompt for non-English locales.
+
+        Instructs the model to write user-facing prose in the requested language
+        while keeping JSON payloads, field names, tool names and IDs in English.
+        No-op for English so existing behaviour is unchanged.
+        """
+        locale = resolve_locale(getattr(request, "locale", None))
+        instruction = build_locale_instruction(locale)
+        if not instruction:
+            return
+        for msg in request.messages:
+            if msg.role == "system" and isinstance(msg.content, str):
+                msg.content = f"{msg.content}\n\n{instruction}"
+                return
+        request.messages.insert(0, ChatMessage(role="system", content=instruction))
+
+    @staticmethod
+    def _locale_prompt_suffix(request: ChatCompletionRequest) -> str:
+        """Return a newline-prefixed language directive for summarization prompts.
+
+        Empty for English so existing prompts are byte-for-byte unchanged.
+        """
+        instruction = build_locale_instruction(
+            resolve_locale(getattr(request, "locale", None))
+        )
+        return f"\n\n{instruction}" if instruction else ""
 
     @staticmethod
     def _session_key(tenant_id: str, conversation_id: str | None) -> str:
@@ -1069,11 +1100,22 @@ class JourneyBuilderService:
                                 f"HITL: approval '{decision_intent['decision']}' sent "
                                 f"for step {step_id_awaiting} in workflow {active_wf_id}"
                             )
+                            _locale = resolve_locale(
+                                getattr(request, "locale", None)
+                            )
+                            _decision_label = t(
+                                "journey.decision.approved"
+                                if decision_intent["decision"] == "approved"
+                                else "journey.decision.rejected",
+                                _locale,
+                            )
                             ack = {
                                 "type": "content",
-                                "content": (
-                                    f"Decision recorded — "
-                                    f"{decision_intent['decision']} for step {step_id_awaiting}."
+                                "content": t(
+                                    "journey.decision_recorded",
+                                    _locale,
+                                    decision=_decision_label,
+                                    step_id=step_id_awaiting,
                                 ),
                             }
                             yield f"data: {json.dumps(ack)}\n\n"
@@ -1092,7 +1134,11 @@ class JourneyBuilderService:
                                 _hitl_detail = _hitl_err.response.text or _hitl_detail
                         except Exception:
                             pass
-                        err_msg = f"Failed to record step decision: {_hitl_detail}. Please try again."
+                        err_msg = t(
+                            "journey.decision_failed",
+                            resolve_locale(getattr(request, "locale", None)),
+                            detail=_hitl_detail,
+                        )
                         yield f"data: {json.dumps({'type': 'content', 'content': err_msg})}\n\n"
                         yield "data: [DONE]\n\n"
                         return
@@ -2346,7 +2392,7 @@ class JourneyBuilderService:
                 _wfask_request = ChatCompletionRequest(
                     model=_wfask_model,
                     messages=[
-                        ChatMessage(role="system", content=_wfask_system),
+                        ChatMessage(role="system", content=_wfask_system + self._locale_prompt_suffix(request)),
                         ChatMessage(role="user", content=_wfask_user_text),
                     ],
                     temperature=0.2,
@@ -2997,7 +3043,7 @@ class JourneyBuilderService:
                             _status_llm_req = ChatCompletionRequest(
                                 model=_status_model,
                                 messages=[
-                                    ChatMessage(role="system", content=_status_system_prompt),
+                                    ChatMessage(role="system", content=_status_system_prompt + self._locale_prompt_suffix(request)),
                                     ChatMessage(role="user", content=_status_user_query or "What is the current status?"),
                                 ],
                                 temperature=0.3,
@@ -3221,7 +3267,7 @@ class JourneyBuilderService:
                             _po_request = ChatCompletionRequest(
                                 model=_po_model,
                                 messages=[
-                                    ChatMessage(role="system", content=_po_system),
+                                    ChatMessage(role="system", content=_po_system + self._locale_prompt_suffix(request)),
                                     ChatMessage(
                                         role="user", content=_latest_user_text_raw
                                     ),
@@ -3247,9 +3293,9 @@ class JourneyBuilderService:
                                         _po_resp.choices[0].message.content or ""
                                     )
                                 if not _po_full_reply:
-                                    _po_full_reply = (
-                                        "I couldn't find specific output data for your query. "
-                                        "The execution may still be in progress."
+                                    _po_full_reply = t(
+                                        "journey.phase_output_empty",
+                                        resolve_locale(getattr(request, "locale", None)),
                                     )
                                 yield f"data: {json.dumps({'type': 'content', 'content': _po_full_reply})}\n\n"
                             except Exception as _po_err:
@@ -3258,7 +3304,10 @@ class JourneyBuilderService:
                                     _po_err,
                                     exc_info=True,
                                 )
-                                _po_full_reply = "Sorry, I encountered an error while retrieving the phase output data. Please try again."
+                                _po_full_reply = t(
+                                    "journey.phase_output_error",
+                                    resolve_locale(getattr(request, "locale", None)),
+                                )
                                 yield f"data: {json.dumps({'type': 'content', 'content': _po_full_reply})}\n\n"
                                 _po_chunks = 1
 
@@ -3271,9 +3320,9 @@ class JourneyBuilderService:
                         else:
                             # AC-03: Mid-conversation PPT request
                             if _negative_confirmation:
-                                _no_reply = (
-                                    "Understood. I won't generate the PPT now. "
-                                    "You can ask me again any time during execution."
+                                _no_reply = t(
+                                    "journey.ppt.declined",
+                                    resolve_locale(getattr(request, "locale", None)),
                                 )
                                 yield f"data: {json.dumps({'type': 'content', 'content': _no_reply})}\n\n"
                                 yield f"data: {json.dumps(EventBuilder.create_stream_end_event(tenant_id=tenant_id, transaction_id=transaction_id, session_id=getattr(request, 'session_id', None), product_caller=product_caller, is_task_complete=True, task_name='ppt_confirmation', task_response='declined', total_time_ms=int((_plan_time.time() - _plan_start) * 1000), total_chunks=1, total_characters=len(_no_reply)))}\n\n"
@@ -3318,7 +3367,6 @@ class JourneyBuilderService:
                                 )
                                 _aff_gen_task = "generate_word" if _aff_is_word else "generate_ppt"
                                 _aff_gen_resp = "word" if _aff_is_word else "ppt"
-                                _aff_format_label = "document" if _aff_is_word else "presentation"
                                 _ctx_pending_now = max(
                                     0,
                                     _total
@@ -3327,8 +3375,15 @@ class JourneyBuilderService:
                                     - _skipped
                                     - _ctx_running,
                                 )
-                                _yes_reply = (
-                                    f"Got it! Proceeding with {_aff_format_label} generation now."
+                                _yes_reply = t(
+                                    "journey.ppt.proceeding",
+                                    resolve_locale(getattr(request, "locale", None)),
+                                    format=t(
+                                        "journey.format.document"
+                                        if _aff_is_word
+                                        else "journey.format.presentation",
+                                        resolve_locale(getattr(request, "locale", None)),
+                                    ),
                                 )
                                 # Build execution_context with step results from Temporal
                                 _ppt_exec_context = []
@@ -3466,9 +3521,16 @@ class JourneyBuilderService:
                                     "execution_context": _ppt_exec_ctx_complete,
                                     "timestamp": datetime.utcnow().isoformat(),
                                 }
-                                _complete_reply = (
-                                    f"All {_total} steps have completed. "
-                                    f"Generating your {'document' if _is_word else 'presentation'} now..."
+                                _complete_reply = t(
+                                    "journey.all_steps_complete",
+                                    resolve_locale(getattr(request, "locale", None)),
+                                    count=_total,
+                                    format=t(
+                                        "journey.format.document"
+                                        if _is_word
+                                        else "journey.format.presentation",
+                                        resolve_locale(getattr(request, "locale", None)),
+                                    ),
                                 )
                                 yield f"data: {json.dumps({'type': 'content', 'content': _complete_reply})}\n\n"
                                 yield f"data: {json.dumps(_ppt_meta_complete)}\n\n"
@@ -3527,6 +3589,9 @@ class JourneyBuilderService:
                                     "- Do NOT use markdown, bullet points, or raw data.\n"
                                     f"- Always end with EXACTLY: 'Do you still want to proceed with {_fmt_label} generation?'\n\n"
                                     f"--- CONTEXT ---\n{_ppt_raw_context}\n--- END ---"
+                                )
+                                _ppt_system_prompt = (
+                                    _ppt_system_prompt + self._locale_prompt_suffix(request)
                                 )
                                 _ppt_user_query = ""
                                 for _msg in reversed(request.messages):
@@ -3634,6 +3699,9 @@ class JourneyBuilderService:
                                     f"- Always end with EXACTLY: 'Do you still want to proceed with {_fmt_label} generation?'\n\n"
                                     f"--- CONTEXT ---\n{_ppt_inprog_context}\n--- END ---"
                                 )
+                                _ppt_inprog_system = (
+                                    _ppt_inprog_system + self._locale_prompt_suffix(request)
+                                )
                                 _ppt_inprog_user = ""
                                 for _msg in reversed(request.messages):
                                     if _msg.role == "user" and _msg.content:
@@ -3706,7 +3774,7 @@ class JourneyBuilderService:
                                 _ppt_else_llm_req = ChatCompletionRequest(
                                     model=_ppt_else_model,
                                     messages=[
-                                        ChatMessage(role="system", content=_ppt_else_system),
+                                        ChatMessage(role="system", content=_ppt_else_system + self._locale_prompt_suffix(request)),
                                         ChatMessage(role="user", content=_ppt_else_user or "Generate PPT"),
                                     ],
                                     temperature=0.4,

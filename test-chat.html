@@ -2952,6 +2952,26 @@
             <input type="text" id="tenant-id" value="ihtenant1" />
           </label>
           <label>
+            Preferred Language
+            <select id="preferred-language" style="
+                  padding: 0.5rem;
+                  background: var(--bg-tertiary);
+                  color: var(--text-primary);
+                  border: 1px solid var(--border);
+                  border-radius: 4px;
+                ">
+              <option value="en">English (en)</option>
+              <option value="de">German (de)</option>
+              <option value="fr">French (fr)</option>
+              <option value="pt">Portuguese (pt)</option>
+              <option value="cs">Czech (cs)</option>
+              <option value="hu">Hungarian (hu)</option>
+              <option value="zh">Chinese (zh)</option>
+              <option value="it">Italian (it)</option>
+              <option value="ja">Japanese (ja)</option>
+            </select>
+          </label>
+          <label>
             Keycloak Token
             <input type="text" id="keycloak-token" placeholder="Paste Keycloak Bearer token here..." />
             <small style="
@@ -6440,6 +6460,7 @@
           model: 'gpt-5-mini',
           messages: conversationHistory,
           stream: true,
+          preferredLanguage: getPreferredLanguage(),
         };
         const resp = await fetch(endpoint, {
           method: 'POST',
@@ -6590,6 +6611,7 @@
           journey_builder_mode: journeyBuilderMode,
           planning_mode: true,
           ask_mode: true,
+          preferredLanguage: getPreferredLanguage(),
           workflow_id: window.currentExecutionWorkflowId || window.currentPlanningWorkflowId || undefined,
         };
         if (selectedModel) requestBody.model = selectedModel;
@@ -6708,6 +6730,7 @@
           journey_builder_mode: journeyBuilderMode,
           planning_mode: true,
           ask_mode: false,
+          preferredLanguage: getPreferredLanguage(),
           workflow_id: window.currentExecutionWorkflowId || window.currentPlanningWorkflowId || undefined,
         };
         if (selectedModel) requestBody.model = selectedModel;
@@ -7499,6 +7522,15 @@ ${toolOutput}
     }
 
     /**
+     * Get the currently selected preferred language code (Canvas contract).
+     * Returns one of: en, de, fr, pt, cs, hu, zh, it, ja. Defaults to 'en'.
+     */
+    function getPreferredLanguage() {
+      const el = document.getElementById('preferred-language');
+      return (el && el.value) || 'en';
+    }
+
+    /**
      * Build the structured conversation_summary payload from the config textarea.
      * Returns the object if summary text is provided, or null otherwise.
      * @param {string} currentUserMessage - The current user message being sent.
@@ -7703,6 +7735,7 @@ ${toolOutput}
           // ✅ Send ENTIRE conversation history, not just current message!
           messages: outboundMessages,
           stream: true,
+          preferredLanguage: getPreferredLanguage(),
           workflow_id: window.currentExecutionWorkflowId || window.currentPlanningWorkflowId || undefined,
         };
 

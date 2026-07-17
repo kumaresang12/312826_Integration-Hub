@@ -732,6 +732,10 @@ class MCPConnector:
         payload.pop("active_skill", None)
         payload.pop("conversation_summary", None)
         payload.pop("workflow_id", None)
+        # `locale`/`preferredLanguage` only shapes the prompt instruction; it is
+        # not a valid LLM API parameter and Bedrock rejects extra inputs.
+        payload.pop("locale", None)
+        payload.pop("preferredLanguage", None)
 
         # Model-specific parameter filtering (config-driven).
         # Reads config/model_config.json to determine which params to drop per model group.

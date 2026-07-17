@@ -24,13 +24,10 @@
       "LLM_SEMANTIC_RERANK_TIMEOUT_SECONDS": 10
     },
     "mcp_server_urls": [
-      "0c5efad106e7e912ae179d0e91315d39",
-      "09dc7997e3d65eaf7bb678ecc515444d",
-      "81b9ae998d30a441e2c0d4c42ebecd5b",
-      "e3351f278edcbe9540a05032bff1d376"
+      "949c24815ad6f1635c2601962aa541cd"
     ],
     "mcp_allowed_tools": [
-      "exculude_all_tools"
+      "search_hotels"
     ],
     "enable_fallback_agent": true,
     "fallback_agent_id": "engineer-004",

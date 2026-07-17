@@ -619,6 +619,7 @@ class DocumentProcessor:
                 similarity_percentage=15,
                 tenant_config=tenant_config,
                 subject_token=subject_token,
+                locale=getattr(request, "locale", None),
             )
 
             if not document_contents:

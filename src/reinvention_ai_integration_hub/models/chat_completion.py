@@ -5,7 +5,7 @@ Chat completion request and response models
 from enum import Enum
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import AliasChoices, BaseModel, Field
 
 # ============================================================================
 # Agentic Workflow Enums and Models (RIAI-937)
@@ -214,6 +214,22 @@ class ChatCompletionRequest(BaseModel):
         default=0.0, description="Frequency penalty"
     )
     user: str | None = Field(None, description="User identifier")
+    # Internationalization (i18n) — user's preferred language for user-facing
+    # text. Highest-priority locale source (over x-locale / Accept-Language
+    # headers). Technical JSON/payload content stays English regardless.
+    # Canvas sends this as ``preferredLanguage``; ``locale`` is also accepted
+    # for backward compatibility. Both populate the ``locale`` attribute.
+    locale: str | None = Field(
+        None,
+        validation_alias=AliasChoices("preferredLanguage", "locale"),
+        serialization_alias="preferredLanguage",
+        description=(
+            "Preferred language for user-facing text. Canvas sends codes such "
+            "as 'de', 'fr', 'pt', 'cs', 'hu', 'zh', 'it', 'ja' ('en' default). "
+            "Falls back to the x-locale and Accept-Language headers, then 'en'. "
+            "Does not affect technical JSON/payload content, which stays English."
+        ),
+    )
     # Document retrieval fields - triggers document content injection
     documents: list[DocumentReference] | None = Field(
         None,

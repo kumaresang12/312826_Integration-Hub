@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from fastapi import HTTPException
 
 from models.chat_completion import DocumentReference, ChatMessage
+from utils.locale import is_english, resolve_locale
 
 if TYPE_CHECKING:
     from models.tenant_config import TenantConfig
@@ -138,7 +139,7 @@ class DocumentRetrievalService:
             os.getenv("LITELLM_API_KEY", ""),
         )
 
-    def _get_headers(self, em_token: str | None = None, trace_id: str | None = None, product_caller: str | None = None) -> dict:
+    def _get_headers(self, em_token: str | None = None, trace_id: str | None = None, product_caller: str | None = None, locale: str | None = None) -> dict:
         """Build headers for Enterprise Memory API requests.
 
         Args:
@@ -146,15 +147,25 @@ class DocumentRetrievalService:
                       When provided, takes precedence over ``self.api_key``.
             trace_id: Incoming trace ID for distributed tracing.
             product_caller: Calling team/product identifier.
+            locale: Caller locale; when a non-English supported locale is given
+                it overrides the default ``language`` header so EM can prefer
+                content in the user's language.
         """
         from utils.validation import sanitize_product_caller, sanitize_trace_id, sanitize_transaction_id
+
+        # Prefer the request locale (non-English) over the instance default.
+        _language = self.language
+        if locale:
+            _resolved = resolve_locale(body_locale=locale)
+            if not is_english(_resolved):
+                _language = _resolved
 
         headers = {
             "Content-Type": "application/json",
             "Accept": "application/json",
             "tenant-id": self.tenant_id,
             "classification-context": self.classification_context,
-            "language": self.language,
+            "language": _language,
             "x-productCaller": sanitize_product_caller(product_caller, logger=logger),
             "x-transactionId": sanitize_transaction_id(None, logger=logger),
             "trace-id": sanitize_trace_id(trace_id, logger=logger),
@@ -413,6 +424,7 @@ class DocumentRetrievalService:
         em_token: str | None = None,
         trace_id: str | None = None,
         product_caller: str | None = None,
+        locale: str | None = None,
     ) -> DocumentContent:
         """
         Retrieve a single document from the Enterprise Memory API using RAG
@@ -461,7 +473,7 @@ class DocumentRetrievalService:
                 async with session.post(
                     url,
                     json=payload,
-                    headers=self._get_headers(em_token, trace_id=trace_id, product_caller=product_caller),
+                    headers=self._get_headers(em_token, trace_id=trace_id, product_caller=product_caller, locale=locale),
                     timeout=aiohttp.ClientTimeout(total=self.timeout),
                 ) as response:
                     if response.status == 404:
@@ -745,6 +757,7 @@ class DocumentRetrievalService:
         similarity_percentage: int = 15,
         tenant_config: Optional["TenantConfig"] = None,
         subject_token: Optional[str] = None,
+        locale: str | None = None,
     ) -> List[DocumentContent]:
         """
         Retrieve multiple documents in parallel using conversation-aware search.
@@ -791,7 +804,7 @@ class DocumentRetrievalService:
 
         # Step 2: Retrieve all documents concurrently with the search query
         tasks = [
-            self.retrieve_document(ref, search_query, similarity_percentage, em_token, trace_id=None, product_caller=None)
+            self.retrieve_document(ref, search_query, similarity_percentage, em_token, trace_id=None, product_caller=None, locale=locale)
             for ref in document_refs
         ]
         results = await asyncio.gather(*tasks, return_exceptions=True)

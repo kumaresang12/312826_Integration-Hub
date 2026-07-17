@@ -12,6 +12,7 @@ from fastapi.responses import StreamingResponse
 from models.chat_completion import ChatCompletionRequest, ChatCompletionResponse
 from services.journey_builder_service import JourneyBuilderService
 from services.redis_llm_cache_service import get_llm_cache_service
+from utils.locale import resolve_locale, t
 from utils.validation import validate_product_caller, validate_trace_id, validate_transaction_id
 
 logger = logging.getLogger(__name__)
@@ -160,12 +161,21 @@ async def chat_completions(
     trace_id: str | None = Header(
         None, alias="trace-id", description="Trace ID for distributed tracing"
     ),
+    x_locale: str | None = Header(
+        None, alias="x-locale", description="Preferred language (e.g. 'ja')"
+    ),
+    accept_language: str | None = Header(
+        None, alias="Accept-Language", description="Browser-style language preference"
+    ),
 ):
     """Create chat completion with MCP backend."""
     request_started = time.perf_counter()
     trace_id = validate_trace_id(trace_id)
     x_transaction_id = validate_transaction_id(x_transaction_id)
     x_product_caller = validate_product_caller(x_product_caller)
+    # Resolve effective locale (body > x-locale > Accept-Language > 'en') and
+    # normalize it onto the request so it flows to the cache key and services.
+    request.locale = resolve_locale(request.locale, x_locale, accept_language)
 
     try:
         logger.info(
@@ -276,7 +286,10 @@ async def chat_completions(
         raise
     except Exception as e:
         logger.error(f"Error in chat completion: {e!s}", exc_info=True)
-        raise HTTPException(status_code=500, detail="An internal error occurred. Please try again later.")
+        raise HTTPException(
+            status_code=500,
+            detail=t("error.internal", getattr(request, "locale", "en")),
+        )
 
 
 @router.post("/completions/stream")
@@ -293,12 +306,21 @@ async def chat_completions_stream(
     trace_id: str | None = Header(
         None, alias="trace-id", description="Trace ID for distributed tracing"
     ),
+    x_locale: str | None = Header(
+        None, alias="x-locale", description="Preferred language (e.g. 'ja')"
+    ),
+    accept_language: str | None = Header(
+        None, alias="Accept-Language", description="Browser-style language preference"
+    ),
 ):
     """Create streaming chat completion with MCP backend (Server-Sent Events)."""
     request_started = time.perf_counter()
     trace_id = validate_trace_id(trace_id)
     x_transaction_id = validate_transaction_id(x_transaction_id)
     x_product_caller = validate_product_caller(x_product_caller)
+    # Resolve effective locale (body > x-locale > Accept-Language > 'en') and
+    # normalize it onto the request so it flows to the cache key and services.
+    request.locale = resolve_locale(request.locale, x_locale, accept_language)
 
     try:
         logger.info(

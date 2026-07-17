@@ -16,8 +16,19 @@ import requests
 
 from models.chat_completion import ChatCompletionRequest, ChatCompletionResponse
 from repositories.tenant_config_repository import TenantConfigRepository
+from utils.locale import resolve_locale
 
 _REDISVL_IMPORT_ERROR = ""
+
+# Bump when the semantic index schema changes so a fresh index is created and
+# old entries age out via TTL (avoids manual migration). v2 adds the ``locale``
+# tag so caches are partitioned per language.
+_SEMANTIC_SCHEMA_VERSION = "v2"
+
+
+def _request_locale(request: ChatCompletionRequest) -> str:
+    """Return the normalized, supported locale for a request (defaults to 'en')."""
+    return resolve_locale(getattr(request, "locale", None))
 
 try:  # pragma: no cover - runtime import to keep optional dependency optional
     _redisvl_index_mod = importlib.import_module("redisvl.index")
@@ -1360,6 +1371,7 @@ class RedisLlmCacheService:
                 {"name": "tenant_id", "type": "tag"},
                 {"name": "variant", "type": "tag"},
                 {"name": "payload_type", "type": "tag"},
+                {"name": "locale", "type": "tag"},
                 {"name": "prompt", "type": "text"},
                 {"name": "response", "type": "text"},
                 {"name": "metadata", "type": "text"},
@@ -1413,7 +1425,10 @@ class RedisLlmCacheService:
         if not settings.enabled or not settings.semantic_enabled:
             return None
 
-        index_key = (settings.redis_url, settings.semantic_index_name)
+        # Versioned index name so a schema change creates a fresh index and old
+        # entries age out via TTL (no manual migration required).
+        index_name = f"{settings.semantic_index_name}:{_SEMANTIC_SCHEMA_VERSION}"
+        index_key = (settings.redis_url, index_name)
         existing = self._semantic_indexes.get(index_key)
         if existing is not None:
             return existing
@@ -1424,7 +1439,7 @@ class RedisLlmCacheService:
         try:
             vector_dims = vectorizer.ensure_dims()
             schema = IndexSchema.from_dict(
-                self._semantic_schema_dict(vector_dims, settings.semantic_index_name)
+                self._semantic_schema_dict(vector_dims, index_name)
             )
             index = SearchIndex(
                 schema=schema,
@@ -1434,7 +1449,7 @@ class RedisLlmCacheService:
             self._semantic_indexes[index_key] = index
             logger.info(
                 "[LLM_CACHE] Semantic index ready name=%s dims=%s redis_url=%s",
-                settings.semantic_index_name,
+                index_name,
                 vector_dims,
                 settings.redis_url,
             )
@@ -1452,8 +1467,9 @@ class RedisLlmCacheService:
         variant: str,
         payload_type: str,
         prompt: str,
+        locale: str = "en",
     ) -> str:
-        raw = f"{tenant_id}|{variant}|{payload_type}|{prompt}"
+        raw = f"{tenant_id}|{variant}|{payload_type}|{locale}|{prompt}"
         return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
     def _vector_search(
@@ -1464,6 +1480,7 @@ class RedisLlmCacheService:
         prompt: str,
         vectorizer: LiteLLMTextVectorizer,
         settings: _TenantCacheSettings,
+        locale: str = "en",
     ) -> list[dict[str, Any]]:
         index = self._get_semantic_index(tenant_id, vectorizer, settings)
         if index is None:
@@ -1474,6 +1491,7 @@ class RedisLlmCacheService:
             (Tag("tenant_id") == tenant_id)
             & (Tag("variant") == variant)
             & (Tag("payload_type") == payload_type)
+            & (Tag("locale") == locale)
         )
 
         query = VectorRangeQuery(
@@ -1492,6 +1510,7 @@ class RedisLlmCacheService:
                 "tenant_id",
                 "variant",
                 "payload_type",
+                "locale",
             ],
         )
         return index.query(query)
@@ -1558,6 +1577,7 @@ class RedisLlmCacheService:
             "workflow_ask_mode": request.workflow_ask_mode,
             "workflow_journey_id": request.workflow_journey_id,
             "active_skill": request.active_skill,
+            "locale": _request_locale(request),
         }
         normalized = _normalize_value(payload)
         canonical = json.dumps(normalized, sort_keys=True, separators=(",", ":"))
@@ -1686,6 +1706,7 @@ class RedisLlmCacheService:
                 prompt=prompt,
                 vectorizer=vectorizer,
                 settings=settings,
+                locale=_request_locale(request),
             )
         except Exception as exc:
             logger.warning(
@@ -1853,10 +1874,12 @@ class RedisLlmCacheService:
                     variant=variant,
                     payload_type="completion",
                     prompt=prompt,
+                    locale=_request_locale(request),
                 ),
                 "tenant_id": tenant_id,
                 "variant": variant,
                 "payload_type": "completion",
+                "locale": _request_locale(request),
                 "prompt": prompt,
                 "response": response.model_dump_json(),
                 "metadata": json.dumps({"type": "chat_completion"}),
@@ -1943,6 +1966,7 @@ class RedisLlmCacheService:
                 prompt=prompt,
                 vectorizer=vectorizer,
                 settings=settings,
+                locale=_request_locale(request),
             )
         except Exception as exc:
             logger.warning(
@@ -2107,10 +2131,12 @@ class RedisLlmCacheService:
                     variant=variant,
                     payload_type="stream",
                     prompt=prompt,
+                    locale=_request_locale(request),
                 ),
                 "tenant_id": tenant_id,
                 "variant": variant,
                 "payload_type": "stream",
+                "locale": _request_locale(request),
                 "prompt": prompt,
                 "response": payload,
                 "metadata": json.dumps({"type": "chat_stream"}),

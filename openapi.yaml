@@ -18,14 +18,14 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/ChatCompletionRequest'
+              $ref: "#/components/schemas/ChatCompletionRequest"
       responses:
-        '200':
+        "200":
           description: Chat completion response
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/ChatCompletionResponse'
+                $ref: "#/components/schemas/ChatCompletionResponse"
       parameters:
         - in: header
           name: tenant-id
@@ -51,6 +51,26 @@ paths:
           schema:
             type: string
           description: Product caller identifier
+        - in: header
+          name: x-locale
+          required: false
+          schema:
+            type: string
+            example: de
+          description: >-
+            Preferred language for user-facing text (e.g. en, de, fr, pt, cs,
+            hu, zh, it, ja). Regional variants fall back to the base language;
+            unknown values fall back to English. Lower priority than the request
+            body `preferredLanguage`, higher than `Accept-Language`.
+        - in: header
+          name: Accept-Language
+          required: false
+          schema:
+            type: string
+            example: de-DE,de;q=0.9,en;q=0.8
+          description: >-
+            Standard content-negotiation header. Used to resolve the locale when
+            neither the body `preferredLanguage` nor `x-locale` is provided.
   /v1/chat/completions/stream:
     post:
       summary: Streaming chat completion
@@ -62,9 +82,9 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/ChatCompletionRequest'
+              $ref: "#/components/schemas/ChatCompletionRequest"
       responses:
-        '200':
+        "200":
           description: Streaming chat completion response
           content:
             text/event-stream:
@@ -95,6 +115,26 @@ paths:
           schema:
             type: string
           description: Product caller identifier
+        - in: header
+          name: x-locale
+          required: false
+          schema:
+            type: string
+            example: de
+          description: >-
+            Preferred language for user-facing text (e.g. en, de, fr, pt, cs,
+            hu, zh, it, ja). Regional variants fall back to the base language;
+            unknown values fall back to English. Lower priority than the request
+            body `preferredLanguage`, higher than `Accept-Language`.
+        - in: header
+          name: Accept-Language
+          required: false
+          schema:
+            type: string
+            example: de-DE,de;q=0.9,en;q=0.8
+          description: >-
+            Standard content-negotiation header. Used to resolve the locale when
+            neither the body `preferredLanguage` nor `x-locale` is provided.
 components:
   schemas:
     ChatMessage:
@@ -119,7 +159,7 @@ components:
         messages:
           type: array
           items:
-            $ref: '#/components/schemas/ChatMessage'
+            $ref: "#/components/schemas/ChatMessage"
         temperature:
           type: number
           format: float
@@ -155,6 +195,18 @@ components:
         user:
           type: string
           nullable: true
+        preferredLanguage:
+          type: string
+          nullable: true
+          example: de
+          enum: [en, de, fr, pt, cs, hu, zh, it, ja]
+          description: >-
+            User's preferred language for user-facing text. Highest priority
+            locale source (over the `x-locale` and `Accept-Language` headers).
+            Supported values: en (default), de, fr, pt, cs, hu, zh, it, ja.
+            Regional variants (e.g. de-DE, pt-BR, zh-CN) fall back to the base
+            language; unknown values fall back to English. Does not affect
+            technical JSON/payload content, which stays English.
       required:
         - messages
     ChatCompletionResponse:
@@ -171,16 +223,16 @@ components:
         choices:
           type: array
           items:
-            $ref: '#/components/schemas/ChatCompletionChoice'
+            $ref: "#/components/schemas/ChatCompletionChoice"
         usage:
-          $ref: '#/components/schemas/ChatCompletionUsage'
+          $ref: "#/components/schemas/ChatCompletionUsage"
     ChatCompletionChoice:
       type: object
       properties:
         index:
           type: integer
         message:
-          $ref: '#/components/schemas/ChatMessage'
+          $ref: "#/components/schemas/ChatMessage"
         finish_reason:
           type: string
           nullable: true

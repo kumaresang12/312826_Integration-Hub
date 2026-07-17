@@ -23,6 +23,8 @@ import logging
 from datetime import datetime
 from typing import Any
 
+from utils.locale import event_message_key, event_status_key
+
 logger = logging.getLogger(__name__)
 
 
@@ -97,13 +99,22 @@ def build_agent_activity_event(
     if extra_data:
         data.update(extra_data)
 
-    return {
+    event: dict[str, Any] = {
         "type": "event",
         "eventName": "agent_activity",
         "eventStatus": event_status,
         "eventMessage": event_message,
         "data": data,
     }
+    # Additive i18n keys: Canvas translates these; IH keeps emitting the English
+    # label above as a safe fallback. Only present when a known label maps.
+    _msg_key = event_message_key(event_message)
+    if _msg_key:
+        event["eventMessageKey"] = _msg_key
+    _status_key = event_status_key(event_status)
+    if _status_key:
+        event["eventStatusKey"] = _status_key
+    return event
 
 
 def format_sse(event: dict[str, Any]) -> str:

@@ -11,6 +11,8 @@ import uuid as _uuid
 
 from fastapi import Header, HTTPException
 
+from utils.locale import t
+
 # Compiled regex patterns
 _UUID_RE = re.compile(
     r"^[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}$"
@@ -37,7 +39,8 @@ def validate_trace_id(trace_id: str | None) -> str | None:
     if not _UUID_RE.match(trace_id):
         raise HTTPException(
             status_code=400,
-            detail="trace_id must be a valid UUID format (e.g., 123e4567-e89b-12d3-a456-426614174000)",
+            detail=t("error.invalid_trace_id"),
+            headers={"x-error-code": "error.invalid_trace_id"},
         )
 
     return trace_id
@@ -55,7 +58,8 @@ def validate_transaction_id(transaction_id: str | None) -> str | None:
     if not _UUID_RE.match(transaction_id):
         raise HTTPException(
             status_code=400,
-            detail="x-transactionId must be a valid UUID format (e.g., 123e4567-e89b-12d3-a456-426614174000)",
+            detail=t("error.invalid_transaction_id"),
+            headers={"x-error-code": "error.invalid_transaction_id"},
         )
 
     return transaction_id
@@ -73,13 +77,15 @@ def validate_product_caller(product_caller: str | None) -> str | None:
     if len(product_caller) > _PRODUCT_CALLER_MAX_LENGTH:
         raise HTTPException(
             status_code=400,
-            detail=f"x-productCaller must be at most {_PRODUCT_CALLER_MAX_LENGTH} characters",
+            detail=t("error.product_caller_too_long", max=_PRODUCT_CALLER_MAX_LENGTH),
+            headers={"x-error-code": "error.product_caller_too_long"},
         )
 
     if not _ALPHANUM_RE.match(product_caller):
         raise HTTPException(
             status_code=400,
-            detail="x-productCaller can only contain alphanumeric characters, hyphens, and underscores",
+            detail=t("error.invalid_product_caller"),
+            headers={"x-error-code": "error.invalid_product_caller"},
         )
 
     return product_caller
