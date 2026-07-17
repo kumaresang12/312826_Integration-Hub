@@ -2,102 +2,81 @@
 MethodOneTemplateService
 ========================
 
-Fetches pre-built journey templates for ITSM mode requests.
+Fetches pre-built journey templates for ITSM mode requests from the
+Template Search API.
 
-**Current behaviour (hardcoded phase)**:
-    Always returns ``ams_templates/ams_journey_template.json`` when
-    ``skill == "itsm_engineering"``.  Returns ``None`` for every other skill,
-    which causes ``JourneyBuilderService`` to fall back to the normal LLM flow.
+**Phase 1 (current)**: Upstream dev-tunnel endpoint configured via
+``TEMPLATE_SEARCH_BASE_URL`` + ``TEMPLATE_SEARCH_PATH``.
 
-**Future (Method One API)**:
-    Replace the body of ``fetch_template()`` with an HTTP call to the Method
-    One API.  Return ``None`` on any error *or* when the API returns no
-    matching template — the LLM fallback is then triggered automatically.
-    No other files need to change.
+**Phase 2 (future)**: Point the same env vars at the Enterprise Memory
+endpoint and enable EM auth headers via ``TEMPLATE_SEARCH_AUTH_MODE=em``.
+
+Any error, empty result, or malformed response returns ``None`` so
+``JourneyBuilderService`` falls back to the normal LLM plan-generation flow.
 """
 
-import json
 import logging
-from pathlib import Path
+import os
+
+import aiohttp
+from auth.keycloak import resolve_em_token
 
 logger = logging.getLogger(__name__)
-
-# Resolve template path relative to this file so it works regardless of cwd.
-_REPO_ROOT = Path(__file__).resolve().parent.parent.parent.parent
-_AMS_TEMPLATE_PATH = _REPO_ROOT / "ams_templates" / "ams_journey_template.json"
 
 
 class MethodOneTemplateService:
     """
-    Resolves pre-built journey templates for ITSM mode requests.
-
-    The template is loaded once from disk and cached in-process.  A missing
-    or unreadable file is treated as "no template" (``None`` return), which
-    triggers the existing LLM plan generation path — no hard failure.
+    Resolves pre-built journey templates for ITSM mode requests by calling
+    the Template Search API.  Returns ``None`` on any failure to trigger the
+    existing LLM plan-generation fallback in ``JourneyBuilderService``.
     """
 
     def __init__(self) -> None:
-        self._ams_template: dict | None = None
-        self._ams_template_loaded: bool = False  # sentinel: distinguish "not loaded" from "loaded but None"
-
-    # ------------------------------------------------------------------
-    # Private helpers
-    # ------------------------------------------------------------------
-
-    def _load_ams_template(self) -> dict | None:
-        """Load ``ams_journey_template.json`` once and cache the result."""
-        if self._ams_template_loaded:
-            return self._ams_template
-
-        self._ams_template_loaded = True
-        try:
-            with open(_AMS_TEMPLATE_PATH, encoding="utf-8") as fh:
-                self._ams_template = json.load(fh)
-            logger.info(
-                "[TEMPLATE_SERVICE] AMS template loaded from %s",
-                _AMS_TEMPLATE_PATH,
-            )
-        except FileNotFoundError:
-            logger.warning(
-                "[TEMPLATE_SERVICE] AMS template not found at %s — LLM fallback will be used",
-                _AMS_TEMPLATE_PATH,
-            )
-        except Exception as exc:
-            logger.warning(
-                "[TEMPLATE_SERVICE] Failed to load AMS template: %s — LLM fallback will be used",
-                exc,
-            )
-
-        return self._ams_template
-
-    # ------------------------------------------------------------------
-    # Public API
-    # ------------------------------------------------------------------
+        self._base_url = os.getenv(
+            "TEMPLATE_SEARCH_BASE_URL",
+            "https://dev01.riai-le.accenture.com/riai/enterprise-memory-cognee",
+        ).rstrip("/")
+        self._path = os.getenv("TEMPLATE_SEARCH_PATH", "/api/v1/templates/search")
+        self._top_k = int(os.getenv("TEMPLATE_SEARCH_TOP_K", "5"))
+        self._timeout = int(os.getenv("TEMPLATE_SEARCH_TIMEOUT", "30"))
+        self._include_llm_response = (
+            os.getenv("TEMPLATE_SEARCH_INCLUDE_LLM_RESPONSE", "false").lower() == "true"
+        )
 
     async def fetch_template(
         self,
-        query: str,       # noqa: ARG002  (unused until Method One API is wired)
-        tenant_id: str,   # noqa: ARG002  (unused until Method One API is wired)
+        query: str,
+        tenant_id: str,
         skill: str,
+        subject_token: str | None = None,
+        transaction_id: str | None = None,
+        product_caller: str | None = None,
+        trace_id: str | None = None,
     ) -> dict | None:
         """Return a pre-built journey template for the given skill.
 
         Parameters
         ----------
         query:
-            The user's request text.  Unused in the hardcoded phase; will
-            be forwarded to the Method One API when that integration lands.
+            The user's request text — forwarded to the Template Search API.
         tenant_id:
-            Tenant identifier.  Unused in the hardcoded phase.
+            Tenant identifier. Reserved for Phase 2 (Enterprise Memory
+            ``tenant-id`` header).
         skill:
             The active skill name (e.g. ``"itsm_engineering"``).
+        transaction_id:
+            Upstream transaction ID for audit/tracing.
+        product_caller:
+            Product caller identifier for audit.
+        trace_id:
+            Distributed trace ID for observability.
 
         Returns
         -------
         dict | None
-            Full template dict if a match is found, ``None`` otherwise.
-            A ``None`` return triggers the LLM plan-generation fallback in
-            ``JourneyBuilderService``.
+            Template dict (matching ``ams_journey_template.json`` shape) if a
+            match is found, ``None`` otherwise. A ``None`` return triggers
+            the LLM plan-generation fallback in ``JourneyBuilderService``.
         """
         if skill != "itsm_engineering":
             logger.debug(
@@ -105,10 +84,100 @@ class MethodOneTemplateService:
                 skill,
             )
             return None
-        #TODO call method one to fetch template based on query and tenant_id, for now we are hardcoding the template for itsm_engineering skill
-        template = self._load_ams_template()
-        if template is None:
-            logger.warning(
-                "[TEMPLATE_SERVICE] AMS template unavailable — falling back to LLM flow"
+        if not query:
+            logger.info(
+                "[TEMPLATE_SERVICE] empty query — falling back to LLM flow"
             )
-        return template
+            return None
+
+        url = f"{self._base_url}{self._path}"
+        body = {
+            "query": query,
+            "top_k": self._top_k,
+            "include_llm_response": self._include_llm_response,
+        }
+
+        from utils.validation import sanitize_product_caller, sanitize_trace_id, sanitize_transaction_id
+
+        headers = {
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+            "x-transactionId": sanitize_transaction_id(transaction_id, logger=logger),
+            "x-productCaller": sanitize_product_caller(product_caller, logger=logger),
+            "trace-id": sanitize_trace_id(trace_id, logger=logger),
+        }
+        em_token = resolve_em_token(subject_token)
+        if em_token:
+            headers["authorization"] = f"Bearer {em_token}"
+        logger.debug(
+            "[TEMPLATE_SERVICE] fetching template — tenant_id=%s, url=%s, top_k=%d, trace_id=%s",
+            tenant_id,
+            url,
+            self._top_k,
+            headers.get("trace-id"),
+        )
+
+        try:
+            timeout = aiohttp.ClientTimeout(total=self._timeout)
+            async with aiohttp.ClientSession(timeout=timeout) as session:
+                async with session.post(url, json=body, headers=headers) as resp:
+                    if resp.status != 200:
+                        logger.warning(
+                            "[TEMPLATE_SERVICE] status=%s from %s — LLM fallback",
+                            resp.status,
+                            url,
+                        )
+                        return None
+                    payload = await resp.json()
+                    logger.info("[TEMPLATE_SERVICE] API response received — status=%s, response=%s", resp.status, str(payload)[:100])
+        except Exception as exc:
+            logger.warning(
+                "[TEMPLATE_SERVICE] fetch failed (%s) — LLM fallback", exc
+            )
+            return None
+
+        template_json = self._extract_template_json(payload)
+        if template_json is None:
+            logger.info(
+                "[TEMPLATE_SERVICE] no usable template in response — LLM fallback"
+            )
+            return None
+
+        execution_payload = template_json.get("execution_payload", {})
+        steps = execution_payload.get("matches") or execution_payload.get("phases", [])
+
+        logger.info(
+            "[TEMPLATE_SERVICE] template fetched — name=%s, Steps=%d",
+            template_json.get("template_name"),
+            len(steps),
+        )
+        return template_json
+
+    @staticmethod
+    def _extract_template_json(payload: dict) -> dict | None:
+        """Extract ``template_json`` from the Template Search API response.
+
+        Handles both possible shapes:
+            - ``results``: list of hits — pick the first (highest score)
+            - ``results``: single dict — use directly
+        Returns ``None`` if the shape is unrecognised or ``execution_payload``
+        is missing (which the streamer requires).
+        """
+        if not isinstance(payload, dict):
+            return None
+
+        results = payload.get("results")
+        if not results:
+            return None
+
+        first = results[0] if isinstance(results, list) else results
+        if not isinstance(first, dict):
+            return None
+
+        template_json = first.get("template_json")
+        if not isinstance(template_json, dict):
+            return None
+        if "execution_payload" not in template_json:
+            return None
+        
+        return template_json

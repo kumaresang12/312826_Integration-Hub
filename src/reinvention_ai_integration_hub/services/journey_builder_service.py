@@ -2436,6 +2436,7 @@ class JourneyBuilderService:
                 if not _prefetch_wf_id and getattr(request, "workflow_id", None):
                     _prefetch_wf_id = request.workflow_id
                 _prefetch_wf_state = None
+                _prefetch_indicative_ctx: dict | None = None
                 if _prefetch_wf_id:
                     try:
                         _pf_state_dict = await _planning_svc.get_journey_state(
@@ -2446,6 +2447,9 @@ class JourneyBuilderService:
                         _prefetch_wf_state = _state_dict_to_workflow(
                             _pf_state_dict, journey_id=_prefetch_wf_id
                         ).state
+                        _prefetch_indicative_ctx = _pf_state_dict.get(
+                            "indicative_context"
+                        )
                     except Exception as _pf_err:
                         logger.debug(
                             "[PLANNING] Pre-fetch state check failed for %s: %s",
@@ -4705,6 +4709,42 @@ class JourneyBuilderService:
                     else:
                         # No classification available — safe default
                         _last_intent = "neither"
+                    # ── ITSM Template Turn 2 bypass ─────────────────────────
+                    # When Turn 1 used a pre-built AMS template
+                    # (method_one_retrieval=True) and the workflow is PLAN_READY,
+                    # a "neither" intent is the user providing the incident
+                    # number (or other context).  Route to the template Turn 2
+                    # acknowledgment handler instead of the generic clarification.
+                    if (
+                        _fallback_guard_state == WorkflowState.PLAN_READY
+                        and _last_intent == "neither"
+                        and getattr(request, "active_skill", None) == "itsm_engineering"
+                        and _prefetch_indicative_ctx
+                        and _prefetch_indicative_ctx.get("method_one_retrieval")
+                    ):
+                        logger.info(
+                            "[ITSM_TEMPLATE] Fallback guard bypass — routing "
+                            "Turn 2 to stream_itsm_turn2_acknowledgment for "
+                            "wf_id=%s",
+                            _fallback_wf_id,
+                        )
+                        _tpl2_wf = Workflow(
+                            id=_fallback_wf_id,
+                            tenant_id=tenant_id,
+                            goal="",
+                            state=WorkflowState.PLAN_READY,
+                        )
+                        async for _tpl_evt in stream_itsm_turn2_acknowledgment(
+                            request=request,
+                            wf=_tpl2_wf,
+                            tenant_id=tenant_id,
+                            transaction_id=transaction_id,
+                            product_caller=product_caller,
+                            subject_token=subject_token,
+                        ):
+                            yield _tpl_evt
+                        return
+
                     # For APPROVED/PLAN_READY workflows, ambiguous replies
                     # must always be clarified instead of falling through to
                     # free-form LLM responses.
@@ -5089,6 +5129,10 @@ class JourneyBuilderService:
                         query=goal or "",
                         tenant_id=tenant_id,
                         skill="itsm_engineering",
+                        subject_token=subject_token,
+                        transaction_id=transaction_id,
+                        product_caller=product_caller,
+                        trace_id=trace_id,
                     )
                     if _m1_template is not None:
                         async for _tpl_evt in stream_from_itsm_template(
@@ -5103,6 +5147,8 @@ class JourneyBuilderService:
                         ):
                             yield _tpl_evt
                         return
+                    else:
+                        logger.info("[JOURNEY_BUILDER] No template found — falling back to LLM flow for ITSM query")
 
                 # ── Context Builder: retrieve journey context from Enterprise Memory ──
                 logger.info(

@@ -33,6 +33,75 @@ from utils.control_team_event_emitter import emit_control_team_event
 logger = logging.getLogger(__name__)
 
 
+def _log_template_primary_agent(step_number: str, primary_agent: str | None, primary_score) -> None:
+    if not primary_agent:
+        logger.info(
+            "[ITSM_TEMPLATE] Step %s → No primary agent assigned",
+            step_number,
+        )
+        return
+
+    if primary_score is not None:
+        logger.info(
+            "[ITSM_TEMPLATE] Step %s → PRIMARY: %s (score=%.2f)",
+            step_number,
+            primary_agent,
+            primary_score,
+        )
+        return
+
+    logger.info(
+        "[ITSM_TEMPLATE] Step %s → PRIMARY: %s",
+        step_number,
+        primary_agent,
+    )
+
+
+def _log_template_secondary_agents(secondary_agents: list[dict]) -> None:
+    for idx, secondary_agent in enumerate(secondary_agents, start=1):
+        agent_id = secondary_agent.get("agentId")
+        score = secondary_agent.get("score")
+        if score is not None:
+            logger.info(
+                "[ITSM_TEMPLATE]   SECONDARY-%d: %s (score=%.2f)",
+                idx,
+                agent_id,
+                score,
+            )
+            continue
+
+        logger.info(
+            "[ITSM_TEMPLATE]   SECONDARY-%d: %s",
+            idx,
+            agent_id,
+        )
+
+
+def _log_template_step_assignments(template_name: str | None, phases: list[dict]) -> None:
+    """Log the deterministic step-to-agent assignments carried by a template."""
+    logger.info(
+        "[ITSM_TEMPLATE] Deterministic template fetched — name=%s, steps=%d",
+        template_name,
+        len(phases),
+    )
+
+    for step in phases:
+        step_number = step.get("stepNumber", "")
+        step_name = step.get("step_name", "")
+        primary_agent = (step.get("primaryAgent") or {}).get("agentId")
+        primary_score = step.get("primaryScore")
+        secondary_agents = step.get("secondaryAgents") or []
+
+        logger.info(
+            "[ITSM_TEMPLATE] ------- Step %s: %s -------",
+            step_number,
+            step_name,
+        )
+
+        _log_template_primary_agent(step_number, primary_agent, primary_score)
+        _log_template_secondary_agents(secondary_agents)
+
+
 async def stream_from_itsm_template(
     *,
     template: dict,
@@ -55,15 +124,13 @@ async def stream_from_itsm_template(
        (``thinking_started`` is emitted by the caller **before** this function
         is entered — do not emit it again here.)
     3. Welcome message content chunk.
-    4. Phase headers + step name / description content chunks.
-    5. Hidden ``<!-- workflow_id: `j-xxx` -->`` marker.
-    6. Hidden ``<!-- EXECUTION_PAYLOAD ... -->`` marker.
-    7. ``attach_plan()`` + ``set_indicative_context()`` Temporal calls.
-    8. ``thinking_completed``, ``planning_started``, ``planning_completed``,
-       ``awaiting_review_started`` agent activity badges.
-    9. ``execution_payload_ready`` event.
-    10. Incident-number ask (if no ``INC\\d{5,}`` already in chat history).
-    11. ``stream_end`` / ``[DONE]``.
+    4. Visible ``\`\`\`json`` plan block (skill-format keys matching LLM output).
+    5. Incident-number ask (if no ``INC\\d{5,}`` already in chat history).
+    6. Hidden ``<!-- workflow_id: `j-xxx` -->`` marker.
+    7. Hidden ``<!-- EXECUTION_PAYLOAD ... -->`` marker.
+    8. ``attach_plan()`` + ``set_indicative_context()`` Temporal calls.
+    9. ``thinking_in_progress`` agent activity badge (draft with pending context).
+    10. ``stream_end`` (``is_task_complete=True``) / ``[DONE]``.
 
     Agent matching is bypassed — the template already carries
     ``primaryAgent`` / ``secondaryAgents`` / ``primaryScore`` for every step.
@@ -100,7 +167,8 @@ async def stream_from_itsm_template(
 
     # ── Extract template fields ────────────────────────────────────────
     execution_payload_raw: dict = template.get("execution_payload", {})
-    phases: list[dict] = execution_payload_raw.get("phases", [])
+    phases: list[dict] = execution_payload_raw.get("matches") or execution_payload_raw.get("phases", [])
+    _log_template_step_assignments(template.get("template_name"), phases)
 
     # Non-payload template fields emitted as Method One metadata
     _template_meta: dict = {
@@ -117,6 +185,8 @@ async def stream_from_itsm_template(
     # Build the final payload to store in Temporal (phases format — the
     # PlanNormalizer in the execution service converts it at execute time).
     _payload_for_attach: dict = {
+        "strategy": execution_payload_raw.get("strategy", "template-matching"),
+        "model": execution_payload_raw.get("model", request.model),
         "metadata": _ep_metadata,
         "phases": phases,
     }
@@ -124,6 +194,8 @@ async def stream_from_itsm_template(
     # Build a matches-format copy for embedding in conversation history so
     # _extract_matching_payload() can recover it on the "approve" turn.
     _matches_payload: dict = {
+        "strategy": execution_payload_raw.get("strategy", "template-matching"),
+        "model": execution_payload_raw.get("model", request.model),
         "matches": phases,
         "metadata": _ep_metadata,
     }
@@ -168,32 +240,58 @@ async def stream_from_itsm_template(
     )
     yield f"data: {json.dumps({'type': 'content', 'content': _ITSM_WELCOME})}\n\n"
 
-    # ── 4. Stream phases/steps markdown ───────────────────────────────
-    _seen_phases: list[str] = []
-    _markdown_chunks: list[str] = []
-    for _step in phases:
-        _phase_name: str = _step.get("phase", "")
-        if _phase_name and _phase_name not in _seen_phases:
-            _seen_phases.append(_phase_name)
-            _phase_desc: str = _step.get("phase_description", "")
-            _phase_md = f"\n**{_phase_name}**"
-            if _phase_desc:
-                _phase_md += f"\n{_phase_desc}"
-            _phase_md += "\n"
-            yield f"data: {json.dumps({'type': 'content', 'content': _phase_md})}\n\n"
-            _markdown_chunks.append(_phase_md)
+    # ── 4. Stream visible JSON plan block ─────────────────────────────
+    # Transform template phases (snake_case keys) into the skill-format
+    # keys that the LLM path emits so the frontend receives an identical
+    # visible ```json plan block.
+    _visible_steps: list[dict] = []
+    for _idx, _step in enumerate(phases):
+        _dep = _step.get("dependsOn", [])
+        # Build Pre-Requisite: null for first step, otherwise last dependency
+        if _idx == 0:
+            _prereq = None
+        elif _dep:
+            _prereq = _dep[-1] if isinstance(_dep, list) else _dep
+        else:
+            _prereq = f"Step: {_idx}"
+        _visible_steps.append({
+            "Step No.": _step.get("stepNumber", f"Step: {_idx + 1}"),
+            "Phase": _step.get("phase", ""),
+            "PhaseDescription": _step.get("phase_description", ""),
+            "SubPhase": _step.get("sub_phase", ""),
+            "SubPhaseDescription": _step.get("sub_phase_description", ""),
+            "Step Name": _step.get("step_name", ""),
+            "Description": _step.get("step_description", ""),
+            "Pre-Requisite": _prereq,
+            "Execution_Mode": "agent",
+            "Tool_Chain": [],
+            "execution_constraint": "sequential",
+        })
+    _visible_plan_json = json.dumps(_visible_steps, indent=2)
+    _visible_plan_block = f"```json\n{_visible_plan_json}\n```"
+    yield f"data: {json.dumps({'type': 'content', 'content': _visible_plan_block})}\n\n"
 
-        _step_name: str = _step.get("step_name", "")
-        _step_desc: str = _step.get("step_description", "")
-        _step_num: str = _step.get("stepNumber", "")
-        _step_md = f"\n- **{_step_num}: {_step_name}**"
-        if _step_desc:
-            _step_md += f"\n  {_step_desc}"
-        _step_md += "\n"
-        yield f"data: {json.dumps({'type': 'content', 'content': _step_md})}\n\n"
-        _markdown_chunks.append(_step_md)
+    # ── 5. Ask for incident number if not already in chat ─────────────
+    _has_inc = any(
+        re.search(
+            r"\bINC\d{5,}\b",
+            msg.content if isinstance(msg.content, str) else "",
+            re.IGNORECASE,
+        )
+        for msg in request.messages
+        if msg.role == "user"
+    )
+    _ask_inc_content: str = ""
+    if not _has_inc:
+        _ask_form = json.dumps({
+            "question": "Could you share the ServiceNow incident number you'd like to resolve?",
+            "options": [],
+            "freeTextLabel": "Incident number (e.g., INC0012345)",
+        })
+        _ask_inc_content = f"\n\n```json\n{_ask_form}\n```"
+        yield f"data: {json.dumps({'type': 'content', 'content': _ask_inc_content})}\n\n"
 
-    # ── 5. Embed hidden metadata markers ──────────────────────────────
+    # ── 6. Embed hidden metadata markers ──────────────────────────────
     # workflow_id marker — enables _extract_workflow_id_from_context() on
     # subsequent turns so "approve" / "execute" intents resolve the correct
     # journey without prompting the user.
@@ -207,7 +305,7 @@ async def stream_from_itsm_template(
     _ep_comment = f"\n\n<!-- EXECUTION_PAYLOAD ```json\n{_ep_json}\n``` -->"
     yield f"data: {json.dumps({'type': 'content', 'content': _ep_comment})}\n\n"
 
-    # ── 6. Attach plan to Temporal ────────────────────────────────────
+    # ── 7. Attach plan to Temporal ────────────────────────────────────
     try:
         await _planning_svc.attach_plan(
             tenant_id=_planning_tenant_id,
@@ -249,55 +347,18 @@ async def stream_from_itsm_template(
             "[ITSM_TEMPLATE] set_indicative_context failed: %s", _ctx_exc
         )
 
-    # ── 7. Agent activity badges ──────────────────────────────────────
-    yield _emitter.thinking_completed()
-    yield _emitter.planning_started()
-    yield _emitter.planning_completed(
-        total_steps=len(phases),
-        execution_payload=_matches_payload,
-    )
-    yield _emitter.awaiting_review_started()
+    # ── 8. Agent activity badge ───────────────────────────────────────
+    # On Turn 1 this is a DRAFT plan with a pending context question
+    # (incident number).  The LLM path stays in THINKING state and emits
+    # thinking_in_progress — mirror that here so the frontend sees the
+    # same badge lifecycle.
+    yield _emitter.thinking_in_progress()
 
-    # ── 8. execution_payload_ready event ─────────────────────────────
-    _ep_ready_event: dict = {
-        "type": "event",
-        "eventName": "execution_payload_ready",
-        "eventStatus": "ready",
-        "eventMessage": "Execution payload ready",
-        "data": {
-            "workflow_id": wf.id,
-            "execution_payload": _matches_payload,
-        },
-    }
-    yield f"data: {json.dumps(_ep_ready_event)}\n\n"
-
-    # ── 9. Ask for incident number if not already in chat ─────────────
-    _has_inc = any(
-        re.search(
-            r"\bINC\d{5,}\b",
-            msg.content if isinstance(msg.content, str) else "",
-            re.IGNORECASE,
-        )
-        for msg in request.messages
-        if msg.role == "user"
-    )
-    if not _has_inc:
-        # Emit as a JSON question form (same structure as journey_builder.md context
-        # forms) so that detect_journey_phase() returns CONTEXT_GATHERING on Turn 2.
-        # Plain text would leave phase=REFINED_JOURNEY and the Turn-2 intercept
-        # in journey_builder_service.py would never fire.
-        _ask_form = json.dumps({
-            "question": "Could you share the ServiceNow incident number you'd like to resolve?",
-            "options": [],
-            "freeTextLabel": "Incident number (e.g., INC0012345)",
-        })
-        _ask_inc = f"\n\n```json\n{_ask_form}\n```"
-        yield f"data: {json.dumps({'type': 'content', 'content': _ask_inc})}\n\n"
-
-    # ── 10. stream_end + [DONE] ───────────────────────────────────────
+    # ── 9. stream_end + [DONE] ────────────────────────────────────────
     _full_text = (
         _ITSM_WELCOME
-        + "".join(_markdown_chunks)
+        + _visible_plan_block
+        + _ask_inc_content
         + _wf_id_tag
         + _ep_comment
     )
@@ -307,9 +368,9 @@ async def stream_from_itsm_template(
         transaction_id=transaction_id,
         session_id=getattr(request, "session_id", None),
         product_caller=product_caller,
-        is_task_complete=False,
-        task_name="planning",
-        task_response="awaiting_review",
+        is_task_complete=True,
+        task_name="conversation",
+        task_response="LLM",
         total_time_ms=_elapsed_ms,
         total_chunks=len(phases) + 2,
         total_characters=len(_full_text),
@@ -332,22 +393,31 @@ async def stream_itsm_turn2_acknowledgment(
     tenant_id: str,
     transaction_id: str | None,
     product_caller: str | None,
-    subject_token: str | None,  # noqa: ARG001 — reserved for future API calls
+    subject_token: str | None,
 ) -> AsyncIterator[str]:
     """Acknowledge an ITSM follow-up turn (e.g. incident number provided) and
     confirm the plan is ready, WITHOUT re-running agent matching or LLM plan
     generation.
 
-    Emits:
-    1. ``stream_start``
-    2. Acknowledgment message (with incident number if found in chat)
-    3. ``awaiting_review_started`` badge
-    4. ``stream_end`` / ``[DONE]``
+    Emits the same badge lifecycle as the LLM refined-plan path so the UI
+    sees a seamless progression:
+
+    1. ``thinking_started`` — "Context Gathering"
+    2. ``stream_start`` event.
+    3. ``thinking_completed`` — "Context Gathered"
+    4. ``planning_started`` — "Designing your journey..."
+    5. Acknowledgment content (incident number confirmation + plan summary).
+    6. Visible ``\`\`\`json`` plan block (same skill-format as Turn 1).
+    7. ``planning_completed`` — "Plan Ready" (with execution_payload).
+    8. Hidden ``<!-- workflow_id -->`` + ``<!-- EXECUTION_PAYLOAD ... -->`` markers.
+    9. ``awaiting_review_started`` — "Review your plan"
+    10. ``stream_end`` (``is_task_complete=True``) / ``[DONE]``.
 
     This function is called on Turn 2+ of a template-based ITSM journey (i.e.
     when ``method_one_retrieval=True`` in the Temporal indicative context).
     """
     _tpl_start = time.time()
+    _planning_svc = get_execution_service_client()
     _emitter = AgentActivityEmitter(workflow_id=wf.id)
 
     # Resolve model so stream_start is consistent with Turn 1.
@@ -364,38 +434,146 @@ async def stream_itsm_turn2_acknowledgment(
                 _inc_number = _m.group(0).upper()
                 break
 
-    # ── 1. stream_start ───────────────────────────────────────────────
+    # ── Fetch plan payload from Temporal ──────────────────────────────
+    # Use get_journey_payload() (not get_journey_state) because attach_plan
+    # stores the execution_payload in the workflow's _payload field, not in
+    # the _plan field.  get_journey_state().plan returns the empty {} that
+    # was passed as "plan" key during Turn 1's attach_plan call.
+    _phases: list[dict] = []
+    _phase_names: list[str] = []
+    _ep_metadata: dict = {}
+    _matches_payload: dict | None = None
+    try:
+        _journey_payload_resp = await _planning_svc.get_journey_payload(
+            tenant_id=tenant_id,
+            journey_id=wf.id,
+            token=subject_token,
+        )
+        _payload_data: dict = _journey_payload_resp.get("payload", {})
+        _phases = _payload_data.get("phases", [])
+        _ep_metadata = _payload_data.get("metadata", {})
+        # Deduplicate phase names preserving order
+        _seen: set[str] = set()
+        for _s in _phases:
+            _pn = _s.get("phase", "")
+            if _pn and _pn not in _seen:
+                _seen.add(_pn)
+                _phase_names.append(_pn)
+        # Build matches-format payload for re-embedding so
+        # _extract_matching_payload() works on the approve turn.
+        _matches_payload = {
+            "strategy": _payload_data.get("strategy", "template-matching"),
+            "model": _payload_data.get("model", request.model),
+            "matches": _phases,
+            "metadata": _ep_metadata,
+        }
+    except Exception as _fetch_exc:
+        logger.warning(
+            "[ITSM_TEMPLATE] Failed to fetch plan payload for wf_id=%s: %s",
+            wf.id,
+            _fetch_exc,
+        )
+
+    # ── 1. thinking_started badge ─────────────────────────────────────
+    yield _emitter.thinking_started()
+
+    # ── 2. stream_start ───────────────────────────────────────────────
     yield f"data: {json.dumps(EventBuilder.create_stream_start_event(tenant_id=tenant_id, transaction_id=transaction_id, session_id=getattr(request, 'session_id', None), product_caller=product_caller, model=request.model, chat_id=getattr(request, 'chat_id', None)))}\n\n"
 
-    # ── 2. Acknowledgment + ready message ─────────────────────────────
+    # ── 3. thinking_completed badge ───────────────────────────────────
+    yield _emitter.thinking_completed()
+
+    # ── 4. planning_started badge ─────────────────────────────────────
+    yield _emitter.planning_started()
+
+    # ── 5. Acknowledgment + plan summary ──────────────────────────────
+    _plan_summary = ""
+    if _phases:
+        _plan_summary = (
+            f" The plan includes {len(_phases)} steps"
+            f" across {len(_phase_names)} phases"
+        )
+        _plan_summary += "\n\n"
+
     if _inc_number:
         _ack = (
-            f"Got it! I'll use incident **{_inc_number}** for your ITSM resolution.\n\n"
-            "Your resolution plan is ready. Would you like to execute the plan, "
-            "review it step by step, or make any amendments?"
+            f"Thank you! I have the incident number **{_inc_number}**.\n\n"
+            f"Your ITSM resolution plan is ready!{_plan_summary}"
+            "Would you like to review the plan step by step, "
+            "execute the plan, or make any amendments?"
         )
     else:
         _ack = (
-            "Your ITSM resolution plan is ready. Would you like to execute the plan, "
-            "review it step by step, or make any amendments?"
+            f"Your ITSM resolution plan is ready!{_plan_summary}"
+            "Would you like to review the plan step by step, "
+            "execute the plan, or make any amendments?"
         )
     yield f"data: {json.dumps({'type': 'content', 'content': _ack})}\n\n"
 
-    # ── 3. Agent activity badge ────────────────────────────────────────
+    # ── 6. Visible JSON plan block ────────────────────────────────────
+    # Re-stream the visible ```json plan block (same skill-format keys as
+    # Turn 1) so the UI shows the plan details on acknowledgment.
+    if _phases:
+        _visible_steps: list[dict] = []
+        for _idx, _step in enumerate(_phases):
+            _dep = _step.get("dependsOn", [])
+            if _idx == 0:
+                _prereq = None
+            elif _dep:
+                _prereq = _dep[-1] if isinstance(_dep, list) else _dep
+            else:
+                _prereq = f"Step: {_idx}"
+            _visible_steps.append({
+                "Step No.": _step.get("stepNumber", f"Step: {_idx + 1}"),
+                "Phase": _step.get("phase", ""),
+                "PhaseDescription": _step.get("phase_description", ""),
+                "SubPhase": _step.get("sub_phase", ""),
+                "SubPhaseDescription": _step.get("sub_phase_description", ""),
+                "Step Name": _step.get("step_name", ""),
+                "Description": _step.get("step_description", ""),
+                "Pre-Requisite": _prereq,
+                "Execution_Mode": "agent",
+                "Tool_Chain": [],
+                "execution_constraint": "sequential",
+            })
+        _visible_plan_json = json.dumps(_visible_steps, indent=2)
+        _visible_plan_block = f"\n\n```json\n{_visible_plan_json}\n```"
+        yield f"data: {json.dumps({'type': 'content', 'content': _visible_plan_block})}\n\n"
+
+    # ── 7. planning_completed badge (Plan Ready) ──────────────────────
+    yield _emitter.planning_completed(
+        total_steps=len(_phases),
+        execution_payload=_matches_payload,
+    )
+
+    # ── 8. Re-embed hidden metadata markers ───────────────────────────
+    # workflow_id marker — so _extract_workflow_id_from_context() resolves
+    # correctly on the approve / execute turn.
+    _wf_id_tag = f"\n<!-- workflow_id: `{wf.id}` -->"
+    yield f"data: {json.dumps({'type': 'content', 'content': _wf_id_tag})}\n\n"
+
+    # EXECUTION_PAYLOAD HTML comment — enables _extract_matching_payload()
+    # to recover the payload on the approve turn.
+    if _matches_payload:
+        _ep_json = json.dumps(_matches_payload)
+        _ep_comment = f"\n\n<!-- EXECUTION_PAYLOAD ```json\n{_ep_json}\n``` -->"
+        yield f"data: {json.dumps({'type': 'content', 'content': _ep_comment})}\n\n"
+
+    # ── 9. awaiting_review_started badge ───────────────────────────────
     yield _emitter.awaiting_review_started()
 
-    # ── 4. stream_end + [DONE] ─────────────────────────────────────────
+    # ── 10. stream_end + [DONE] ────────────────────────────────────────
     _elapsed_ms = int((time.time() - _tpl_start) * 1000)
     _stream_end_event = EventBuilder.create_stream_end_event(
         tenant_id=tenant_id,
         transaction_id=transaction_id,
         session_id=getattr(request, "session_id", None),
         product_caller=product_caller,
-        is_task_complete=False,
+        is_task_complete=True,
         task_name="planning",
         task_response="awaiting_review",
         total_time_ms=_elapsed_ms,
-        total_chunks=1,
+        total_chunks=len(_phases) + 1,
         total_characters=len(_ack),
     )
     emit_control_team_event(_stream_end_event)
@@ -403,8 +581,11 @@ async def stream_itsm_turn2_acknowledgment(
     yield "data: [DONE]\n\n"
 
     logger.info(
-        "[ITSM_TEMPLATE] Turn-2 acknowledgment complete — wf_id=%s, inc=%s, elapsed_ms=%d",
+        "[ITSM_TEMPLATE] Turn-2 acknowledgment complete — wf_id=%s, inc=%s, "
+        "steps=%d, phases=%d, elapsed_ms=%d",
         wf.id,
         _inc_number,
+        len(_phases),
+        len(_phase_names),
         _elapsed_ms,
     )
