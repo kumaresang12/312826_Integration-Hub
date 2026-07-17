@@ -5309,9 +5309,11 @@ class JourneyBuilderService:
                 # Detect skill before emitting journey_source so flow_name is available.
                 # During CONTEXT_GATHERING, skip LLM-based skill detection to avoid
                 # misclassifying short context answers as ask_mode. The journey
-                # builder skill is the correct default for this phase.
+                # builder skill is the correct default for this phase. Still apply
+                # the locale instruction so non-English requests are localized here.
                 if _journey_phase == JourneyPhase.CONTEXT_GATHERING:
                     self._inject_passthrough_prompt(request)
+                    self._apply_locale_instruction(request)
                 else:
                     await self._detect_and_inject_prompt(request, tenant_config)
                 _flow_name = getattr(request, "active_skill", None) or "journey_builder"
