@@ -174,7 +174,9 @@ def build_locale_instruction(locale: str | None) -> str:
 
     Returns an empty string for English so English prompts are unchanged. The
     instruction is explicit that technical JSON / payload structure and values
-    must stay unchanged (English), per the i18n design.
+    must stay unchanged (English), per the i18n design. Also asks (best-effort)
+    that extended-thinking/reasoning content follow the same language, since
+    models tend to default internal reasoning to English otherwise.
     """
     resolved = resolve_locale(body_locale=locale)
     if is_english(resolved):
@@ -186,7 +188,9 @@ def build_locale_instruction(locale: str | None) -> str:
         "EXECUTION_PAYLOAD, field names, tool names, IDs, and code identifiers "
         "exactly as-is in English. Respond ONLY in the user's language — do not "
         "add an English translation, restatement, or clarification of your "
-        "response in English or any other language."
+        "response in English or any other language. If you produce extended "
+        "thinking/reasoning content, also write that reasoning in "
+        f"{name} where possible."
     )
 
 
