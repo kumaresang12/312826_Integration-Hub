@@ -130,8 +130,7 @@ def _fill_llm_secrets(tenant_config: Any | None) -> dict[str, str]:
     """Build LLM runtime secrets that point the adaptive agent at IH's LiteLLM proxy.
 
     The generated agent code reads three env vars at startup:
-      - LLM_MODEL    — "openai/<alias>" format required when calling LiteLLM proxy
-                       via the OpenAI-compatible API (e.g. "openai/bedrock-claude-sonnet-4-6")
+      - LLM_MODEL    — bare model alias (e.g., "bedrock-claude-sonnet-4-6")
       - LLM_API_BASE — OpenAI-compatible base URL; points at IH's proxy
       - LLM_API_KEY  — Bearer key for the proxy (may be empty/None)
 
@@ -149,10 +148,8 @@ def _fill_llm_secrets(tenant_config: Any | None) -> dict[str, str]:
         or ""
     )
     # CHAT_MODEL holds the bare alias (e.g. "bedrock-claude-sonnet-4-6").
-    # The adaptive agent calls the proxy via the OpenAI-compatible API, so
-    # the "openai/" prefix is always required.
-    _chat_model = os.getenv("CHAT_MODEL", "bedrock-claude-sonnet-4-6")
-    model: str = _chat_model if _chat_model.startswith("openai/") else f"openai/{_chat_model}"
+    # LiteLLM proxy accepts bare model names directly - no prefix needed.
+    model: str = os.getenv("CHAT_MODEL", "bedrock-claude-sonnet-4-6")
 
     secrets: dict[str, str] = {"LLM_MODEL": model, "LLM_API_BASE": proxy_url}
     if api_key:
