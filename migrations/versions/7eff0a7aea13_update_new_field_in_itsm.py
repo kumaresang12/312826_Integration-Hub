@@ -2,7 +2,7 @@
 """update new field in ITSM
 
 Revision ID: 7eff0a7aea13
-Revises: b7a4c2d9e8f1
+Revises: g2h3i4j5k6l7
 Create Date: 2026-06-19 18:38:59.949733
 
 Adds ``incident_number`` to the ``input_schema`` of the
@@ -26,7 +26,7 @@ import sqlalchemy as sa
 
 # revision identifiers, used by Alembic.
 revision: str = '7eff0a7aea13'
-down_revision: Union[str, None] = 'b7a4c2d9e8f1'
+down_revision: Union[str, None] = 'g2h3i4j5k6l7'
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
