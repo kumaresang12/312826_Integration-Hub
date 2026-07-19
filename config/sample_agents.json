@@ -3227,6 +3227,11 @@
           "required": true,
           "description": "Step instruction / synthesized prompt for the ITSM orchestrator. The agent infers the ITSM step (Collect Ticket Details & History, Identify Fix Patterns, Analyze Repository & Generate Fix Plan, Confirm Fix Execution, Implement Fix, Resolve Ticket, Summarize Resolution) from this text and extracts the incident number from the prompt and upstream step output."
         },
+        "incident_number": {
+          "type": "string",
+          "required": true,
+          "description": "ticket or incident number (e.g. INC0010001, JIRA-123, CASE00001)"
+        },
         "session_id": {
           "type": "string",
           "required": false,
