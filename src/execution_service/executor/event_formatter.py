@@ -84,7 +84,7 @@ def format_step_event_as_sse(event: StepEvent, tenant_id: str) -> str:
             "type": "event",
             "eventName": "journey_lifecycle",
             "eventStatus": "journey_run_started",
-            "eventMessage": event.message or "Journey Run Started",
+            "eventMessage": event.message or "journey_lifecycle.Journey_Run_Started",
             "data": {
                 "timestamp": ts,
                 "message": event.message,
@@ -120,7 +120,7 @@ def format_step_event_as_sse(event: StepEvent, tenant_id: str) -> str:
             "type": "event",
             "eventName": "journey_lifecycle",
             "eventStatus": "journey_run_completed",
-            "eventMessage": event.message or "Journey Run Completed",
+            "eventMessage": event.message or "journey_lifecycle.Journey_Run_Completed",
             "data": event_data,
         }
         emit_control_team_event(lifecycle_event)
@@ -134,7 +134,7 @@ def format_step_event_as_sse(event: StepEvent, tenant_id: str) -> str:
             "type": "event",
             "eventName": "journey_lifecycle",
             "eventStatus": "journey_run_paused",
-            "eventMessage": event.message or "Journey paused manually",
+            "eventMessage": "journey_lifecycle.Journey_paused_manually",
             "data": {
                 "timestamp": ts,
                 "message": event.message,
@@ -151,7 +151,7 @@ def format_step_event_as_sse(event: StepEvent, tenant_id: str) -> str:
             "type": "event",
             "eventName": "journey_lifecycle",
             "eventStatus": "journey_run_resumed",
-            "eventMessage": event.message or "Journey resumed",
+            "eventMessage": "journey_lifecycle.journey_resumed",
             "data": {
                 "timestamp": ts,
                 "message": event.message,

@@ -74,7 +74,7 @@ async def stream_journey_events(
             "type": "event",
             "eventName": "journey_lifecycle",
             "eventStatus": "journey_run_started",
-            "eventMessage": "Journey Run Started",
+            "eventMessage": "journey_lifecycle.Journey_Run_Started",
             "data": {
                 "journey_id": journey_id,
                 "workflow_id": exec_workflow_id,

@@ -45,18 +45,18 @@ STATUS_IN_PROGRESS = "in_progress"
 STATUS_COMPLETED = "completed"
 
 # ---------------------------------------------------------------------------
-# Fixed eventMessage labels — no free-form text allowed
+# Fixed eventMessage labels — emit stable i18n keys so Canvas can localize.
 # ---------------------------------------------------------------------------
 
-MSG_CONTEXT_GATHERING = "Context Gathering"
-MSG_CONTEXT_GATHERED = "Context Gathered"
-MSG_REFINING = "Refining"
-MSG_PLAN_READY = "Plan Ready"
-MSG_REVIEWING = "Reviewing"
-MSG_APPROVED = "Approved"
-MSG_EXECUTING = "Executing"
-MSG_EXECUTED = "Executed"
-MSG_COMPLETE = "Complete"
+MSG_CONTEXT_GATHERING = "agent_activity.context_gathering"
+MSG_CONTEXT_GATHERED = "agent_activity.context_gathered"
+MSG_REFINING = "agent_activity.refining"
+MSG_PLAN_READY = "agent_activity.plan_ready"
+MSG_REVIEWING = "agent_activity.reviewing"
+MSG_APPROVED = "agent_activity.approved"
+MSG_EXECUTING = "agent_activity.executing"
+MSG_EXECUTED = "agent_activity.executed"
+MSG_COMPLETE = "agent_activity.complete"
 
 
 # ---------------------------------------------------------------------------

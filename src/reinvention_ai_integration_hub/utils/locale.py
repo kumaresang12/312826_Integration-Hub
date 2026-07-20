@@ -594,6 +594,16 @@ _MESSAGE_LABEL_TO_KEY: dict[str, str] = {
     "Executing": "agent_activity.executing",
     "Executed": "agent_activity.executed",
     "Complete": "agent_activity.complete",
+    # Identity: when the key itself is passed as eventMessage
+    "agent_activity.context_gathering": "agent_activity.context_gathering",
+    "agent_activity.context_gathered": "agent_activity.context_gathered",
+    "agent_activity.refining": "agent_activity.refining",
+    "agent_activity.plan_ready": "agent_activity.plan_ready",
+    "agent_activity.reviewing": "agent_activity.reviewing",
+    "agent_activity.approved": "agent_activity.approved",
+    "agent_activity.executing": "agent_activity.executing",
+    "agent_activity.executed": "agent_activity.executed",
+    "agent_activity.complete": "agent_activity.complete",
 }
 
 _STATUS_LABEL_TO_KEY: dict[str, str] = {

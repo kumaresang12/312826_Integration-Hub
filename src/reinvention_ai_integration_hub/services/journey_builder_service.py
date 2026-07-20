@@ -4081,7 +4081,7 @@ class JourneyBuilderService:
                                     "type": "event",
                                     "eventName": "planning_approved",
                                     "eventStatus": "approved",
-                                    "eventMessage": "Plan approved",
+                                    "eventMessage": "planning_approved.approved",
                                     "data": _pa_data,
                                 }
                                 yield f"data: {json.dumps(_pa_event)}\n\n"
@@ -4092,7 +4092,7 @@ class JourneyBuilderService:
                                         "type": "event",
                                         "eventName": "execution_payload_ready",
                                         "eventStatus": "ready",
-                                        "eventMessage": "Execution payload ready",
+                                        "eventMessage": "execution_payload_ready.ready",
                                         "data": {
                                             "workflow_id": workflow_id,
                                             "execution_payload": execution_payload,
