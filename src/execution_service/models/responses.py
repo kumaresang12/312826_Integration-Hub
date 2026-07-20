@@ -76,3 +76,12 @@ class SendInputResponse(BaseModel):
     journey_id: str
     signal: str
     step_id: str | None = None
+
+
+class CloneJourneyResponse(BaseModel):
+    """POST /v1/journeys/{journey_id}/clone response."""
+
+    source_journey_id: str
+    cloned_journey_id: str
+    cloned_status: str
+    steps_cloned: int = 0

@@ -113,15 +113,39 @@ class ExecutionServiceTemporalClient(TemporalClientWrapper):
         tenant_id: str,
         journey_id: str,
     ) -> dict[str, Any]:
-        """Query the journey store workflow for current state."""
+        """Query the journey store workflow for current state.
+
+        When the journey is in 'running' status and has a linked execution
+        workflow, enriches the response with live progress counters from
+        the execution workflow (steps_completed, total_steps, current_step).
+        """
         client = self._get_client()
         workflow_id = self._journey_workflow_id(tenant_id, journey_id)
         handle = client.get_workflow_handle(workflow_id)
         try:
-            return await handle.query(JourneyStoreWorkflow.get_state)
+            state = await handle.query(JourneyStoreWorkflow.get_state)
         except Exception as e:
             logger.warning(f"Failed to query state for {workflow_id}: {e}")
             raise
+
+        # Enrich with live execution counters when running
+        if state.get("status") == "running" and state.get("execution_workflow_id"):
+            try:
+                exec_status = await self.query_execution_status(
+                    state["execution_workflow_id"]
+                )
+                if exec_status.get("status") != "unknown":
+                    state["current_step"] = exec_status.get("current_step", state.get("current_step"))
+                    state["steps_completed"] = exec_status.get("steps_completed", state.get("steps_completed", 0))
+                    state["steps_failed"] = exec_status.get("steps_failed", state.get("steps_failed", 0))
+                    state["steps_skipped"] = exec_status.get("steps_skipped", state.get("steps_skipped", 0))
+                    state["total_steps"] = exec_status.get("total_steps", state.get("total_steps", 0))
+                    state["awaiting_selection"] = exec_status.get("awaiting_selection", state.get("awaiting_selection", False))
+                    state["awaiting_approval_for"] = exec_status.get("awaiting_approval_for", state.get("awaiting_approval_for"))
+            except Exception as e:
+                logger.debug(f"Could not enrich running state from execution workflow: {e}")
+
+        return state
 
     async def get_journey_payload(
         self,
@@ -739,3 +763,231 @@ class ExecutionServiceTemporalClient(TemporalClientWrapper):
             f"Rerun signal sent for journey: {workflow_id} "
             f"(step_ids={step_ids}, phase_ids={phase_ids})"
         )
+
+    # ── Clone Operations ──────────────────────────────────────────────
+
+    async def clone_journey(
+        self,
+        tenant_id: str,
+        journey_id: str,
+        target_journey_id: str | None = None,
+        target_tenant_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Deep-clone a JourneyStoreWorkflow into a new workflow.
+
+        Reads all durable state from the source workflow (plan, payload,
+        completed step results) and replays it into a freshly created
+        workflow via existing signals.
+
+        If the source is mid-execution (running), the clone captures only
+        completed step results and resets to APPROVED state so the new
+        user can trigger execution from where it left off.
+
+        Returns dict with cloned_journey_id, cloned_status, steps_cloned.
+        """
+        client = self._get_client()
+        source_workflow_id = self._journey_workflow_id(tenant_id, journey_id)
+
+        # 1. Read source state
+        handle = client.get_workflow_handle(source_workflow_id)
+        try:
+            source_state = await handle.query(JourneyStoreWorkflow.get_state)
+        except Exception as e:
+            raise ValueError(f"Source journey not found: {journey_id}") from e
+
+        source_status = source_state.get("status", "")
+        if source_status == "cancelled":
+            raise ValueError(f"Cannot clone a cancelled journey: {journey_id}")
+
+        # 2. Read source payload
+        source_payload_resp = await handle.query(JourneyStoreWorkflow.get_payload)
+        source_payload = source_payload_resp.get("payload", {})
+
+        # 3. Read source step results
+        # During live execution, results are in the execution workflow (not yet
+        # synced to store). Try execution workflow first, fall back to store.
+        source_step_results: dict[str, dict[str, Any]] = {}
+        exec_wf_id = source_state.get("execution_workflow_id")
+        if exec_wf_id and source_status == "running":
+            try:
+                from execution_service.executor.temporal.workflow import (
+                    JourneyExecutionWorkflow,
+                )
+                exec_handle = client.get_workflow_handle(exec_wf_id)
+                source_step_results = await exec_handle.query(
+                    JourneyExecutionWorkflow.get_step_results
+                )
+                logger.info(
+                    f"Clone: loaded {len(source_step_results)} step results "
+                    f"from execution workflow {exec_wf_id}"
+                )
+            except Exception as e:
+                logger.debug(f"Clone: could not query execution workflow: {e}")
+
+        # Fall back to store workflow (has results after finalization)
+        if not source_step_results:
+            try:
+                source_step_results = await handle.query(
+                    JourneyStoreWorkflow.get_step_result
+                )
+            except Exception as e:
+                logger.debug(f"Clone: could not query store step results: {e}")
+                source_step_results = {}
+
+        # 4. Filter step results — keep only terminal statuses
+        completed_results: dict[str, dict[str, Any]] = {}
+        for step_id, result in source_step_results.items():
+            if result.get("status") in ("success", "failed", "skipped"):
+                completed_results[step_id] = result
+
+        # 5. Determine cloned status
+        if source_status in ("THINKING",):
+            cloned_status = "THINKING"
+        elif source_status in ("PLAN_READY",):
+            cloned_status = "PLAN_READY"
+        elif source_status in ("APPROVED", "running"):
+            cloned_status = "APPROVED"
+        elif source_status in ("COMPLETE", "success"):
+            cloned_status = "COMPLETE"
+        else:
+            # Default fallback for unknown states
+            cloned_status = "APPROVED"
+
+        # 6. Create new journey workflow
+        effective_tenant_id = target_tenant_id or tenant_id
+        new_journey_id = await self.create_journey(
+            tenant_id=effective_tenant_id,
+            payload=source_payload,
+            journey_id=target_journey_id,
+        )
+
+        new_workflow_id = self._journey_workflow_id(effective_tenant_id, new_journey_id)
+        new_handle = client.get_workflow_handle(new_workflow_id)
+
+        # 7. Replay signals based on source status
+        source_plan = source_state.get("plan")
+
+        logger.info(
+            f"[CLONE] source_journey={journey_id}, cloned_status={cloned_status}, "
+            f"source_plan={'present' if source_plan else 'None/empty'}, "
+            f"source_plan_type={type(source_plan).__name__}, "
+            f"source_payload_keys={list(source_payload.keys()) if isinstance(source_payload, dict) else 'N/A'}, "
+            f"completed_results_count={len(completed_results)}, "
+            f"source_state_keys={list(source_state.keys())}"
+        )
+
+        if cloned_status == "THINKING":
+            # Replay clarification state
+            thinking_updates: dict[str, Any] = {}
+            if source_state.get("pending_questions_xml"):
+                thinking_updates["pending_questions_xml"] = source_state["pending_questions_xml"]
+            if source_state.get("clarification_answers"):
+                thinking_updates["clarification_answers"] = source_state["clarification_answers"]
+            if source_state.get("clarification_round"):
+                thinking_updates["clarification_round"] = source_state["clarification_round"]
+            if thinking_updates:
+                await new_handle.signal(
+                    JourneyStoreWorkflow.update_thinking_state, thinking_updates
+                )
+
+        elif cloned_status in ("PLAN_READY", "APPROVED", "COMPLETE"):
+            # attach_plan only if source had a plan; otherwise payload (phases)
+            # was already set via create_journey and approve_plan works from THINKING.
+            if source_plan:
+                attach_data: dict[str, Any] = {"plan": source_plan}
+                if source_payload:
+                    attach_data["execution_payload"] = source_payload
+                await new_handle.signal(JourneyStoreWorkflow.attach_plan, attach_data)
+                logger.info(f"[CLONE] attach_plan signal sent (plan present)")
+            else:
+                logger.info(
+                    f"[CLONE] source_plan is None for {journey_id} — "
+                    f"skipping attach_plan (payload already has phases). "
+                    f"Will use approve_plan from THINKING state directly."
+                )
+
+            # Advance to APPROVED (works from THINKING or PLAN_READY)
+            if cloned_status in ("APPROVED", "COMPLETE"):
+                await new_handle.signal(JourneyStoreWorkflow.approve_plan)
+                logger.info(f"[CLONE] approve_plan signal sent")
+
+        # 8. Replay completed step results (MUST happen before complete_planning
+        # because that signal terminates the workflow)
+        for step_id, result in completed_results.items():
+            result_with_id = {"step_id": step_id, **result}
+            await new_handle.signal(
+                JourneyStoreWorkflow.report_step_result, result_with_id
+            )
+
+        # 8b. Sync execution counters so GET state shows correct progress
+        if completed_results:
+            success_count = sum(
+                1 for r in completed_results.values() if r.get("status") == "success"
+            )
+            failed_count = sum(
+                1 for r in completed_results.values() if r.get("status") == "failed"
+            )
+            skipped_count = sum(
+                1 for r in completed_results.values() if r.get("status") == "skipped"
+            )
+            # total_steps: prefer source state value; if 0 (not yet synced during
+            # running state), try to get from execution workflow or fall back to
+            # number of completed results.
+            total_steps = source_state.get("total_steps") or 0
+            if not total_steps and exec_wf_id:
+                try:
+                    exec_status = await self.query_execution_status(exec_wf_id)
+                    total_steps = exec_status.get("total_steps", 0)
+                except Exception:
+                    pass
+            if not total_steps:
+                total_steps = len(completed_results)
+            await new_handle.signal(
+                JourneyStoreWorkflow.update_execution_state,
+                {
+                    "steps_completed": success_count,
+                    "steps_failed": failed_count,
+                    "steps_skipped": skipped_count,
+                    "total_steps": total_steps,
+                },
+            )
+
+        # 9. Replay indicative context if present
+        indicative_context = source_state.get("indicative_context")
+        if indicative_context:
+            await new_handle.signal(
+                JourneyStoreWorkflow.set_indicative_context, indicative_context
+            )
+
+        # 10. Final status transition — complete_planning terminates the workflow,
+        # so it must be the LAST signal sent.
+        if cloned_status == "COMPLETE":
+            await new_handle.signal(JourneyStoreWorkflow.complete_planning)
+
+        # 11. Verify clone state (diagnostic — confirm signals were processed)
+        try:
+            final_state = await new_handle.query(JourneyStoreWorkflow.get_state)
+            actual_status = final_state.get("status")
+            logger.info(
+                f"[CLONE] Verification query — cloned workflow actual status: {actual_status}, "
+                f"expected: {cloned_status}, steps_completed: {final_state.get('steps_completed')}, "
+                f"total_steps: {final_state.get('total_steps')}"
+            )
+            if actual_status != cloned_status and cloned_status != "COMPLETE":
+                logger.warning(
+                    f"[CLONE] Status mismatch! Expected {cloned_status} but got {actual_status}. "
+                    f"Signals may not have been processed yet."
+                )
+        except Exception as e:
+            logger.debug(f"[CLONE] Could not verify clone state: {e}")
+
+        logger.info(
+            f"Journey cloned: {source_workflow_id} -> {new_workflow_id} "
+            f"(status={cloned_status}, steps_cloned={len(completed_results)})"
+        )
+
+        return {
+            "cloned_journey_id": new_journey_id,
+            "cloned_status": cloned_status,
+            "steps_cloned": len(completed_results),
+        }
