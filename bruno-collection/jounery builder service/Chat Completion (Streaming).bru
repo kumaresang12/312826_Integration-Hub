@@ -17,6 +17,8 @@ headers {
   Authorization: Bearer {{token}}
   x-productCaller: bruno-api-client
   x-transactionId: {{$guid}}
+  x-locale: en
+  Accept-Language: en
 }
 
 body:json {
@@ -24,7 +26,8 @@ body:json {
     "messages": [
       { "role": "user", "content": "generate the workflow for S3 file upload" }
     ],
-    "stream": true
+    "stream": true,
+    "preferredLanguage": "en"
   }
 }
 

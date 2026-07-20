@@ -17,13 +17,16 @@ headers {
   Authorization: Bearer {{token}}
   x-productCaller: bruno-api-client
   x-transactionId: {{$guid}}
+  x-locale: en
+  Accept-Language: en
 }
 
 body:json {
   {
      "messages": [
       { "role": "user", "content": "generate the workflow for order to cash process?" }
-    ]
+    ],
+    "preferredLanguage": "en"
   }
 }
 
