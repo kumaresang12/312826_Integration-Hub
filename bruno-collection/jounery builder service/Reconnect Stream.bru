@@ -1,0 +1,26 @@
+meta {
+  name: Reconnect Stream
+  type: http
+  seq: 5
+}
+
+get {
+  url: http://localhost:8001/v1/chat/journeys/:journey_id/reconnect/stream
+  body: none
+  auth: none
+}
+
+params:path {
+  journey_id: j-2327261e49fc
+}
+
+headers {
+  tenant-id: ihtenant1
+  accept: text/event-stream
+  Authorization: Bearer {{token}}
+}
+
+settings {
+  encodeUrl: true
+  timeout: 0
+}
