@@ -158,3 +158,23 @@ class JourneyStoreService:
             step_id=step_id,
             output=output,
         )
+
+    async def clone_journey(
+        self,
+        tenant_id: str,
+        journey_id: str,
+        target_journey_id: str | None = None,
+        target_tenant_id: str | None = None,
+    ) -> dict:
+        """Clone a journey workflow into a new independent workflow."""
+        result = await self._client.clone_journey(
+            tenant_id=tenant_id,
+            journey_id=journey_id,
+            target_journey_id=target_journey_id,
+            target_tenant_id=target_tenant_id,
+        )
+        logger.info(
+            f"Journey cloned: {journey_id} → {result['cloned_journey_id']} "
+            f"(status={result['cloned_status']}, steps={result['steps_cloned']})"
+        )
+        return result
