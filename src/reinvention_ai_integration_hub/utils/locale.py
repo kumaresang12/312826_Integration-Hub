@@ -42,8 +42,8 @@ SUPPORTED_LOCALES: tuple[str, ...] = (
     "ja",  # Japanese
 )
 
-# Map a base language code to the canonical supported locale. Regional variants
-# (e.g. de-DE, pt-BR, zh-CN) fall back to their base language.
+# Map a base language code to the canonical supported locale.
+# Regional variants (e.g. de-DE, pt-BR, zh-CN) fall back to their base language.
 _BASE_TO_CANONICAL: dict[str, str] = {
     "en": "en",
     "de": "de",
@@ -369,6 +369,201 @@ CATALOG: dict[str, dict[str, str]] = {
         "ja": "完了",
     },
     # -- Journey builder fixed replies (IH translates; rendered as chat) -----
+    "journey.plan_ready_clarification": {
+        "en": (
+            "Your plan is ready for approval. Please let me know what you'd like to do:\n\n"
+            "• **Execute the plan** — start running all steps\n"
+            "• **Review step by step** — walk through each step before execution\n"
+            "• **Make amendments** — modify or adjust the plan\n\n"
+            "Just say 'execute', 'review', or describe your changes."
+        ),
+        "de": (
+            "Ihr Plan ist zur Genehmigung bereit. Bitte teilen Sie mir mit, was Sie tun möchten:\n\n"
+            "• **Den Plan ausführen** — alle Schritte starten\n"
+            "• **Schritt für Schritt prüfen** — jeden Schritt vor der Ausführung durchgehen\n"
+            "• **Änderungen vornehmen** — den Plan ändern oder anpassen\n\n"
+            "Sagen Sie einfach 'ausführen', 'prüfen' oder beschreiben Sie Ihre Änderungen."
+        ),
+        "fr": (
+            "Votre plan est prêt pour approbation. Indiquez-moi ce que vous souhaitez faire :\n\n"
+            "• **Exécuter le plan** — lancer toutes les étapes\n"
+            "• **Revoir étape par étape** — parcourir chaque étape avant l'exécution\n"
+            "• **Apporter des modifications** — modifier ou ajuster le plan\n\n"
+            "Dites simplement 'exécuter', 'revoir' ou décrivez vos changements."
+        ),
+        "it": (
+            "Il tuo piano è pronto per l'approvazione. Dimmi cosa vuoi fare:\n\n"
+            "• **Esegui il piano** — avvia tutti i passaggi\n"
+            "• **Rivedi passo per passo** — esamina ogni passaggio prima dell'esecuzione\n"
+            "• **Apporta modifiche** — modifica o adatta il piano\n\n"
+            "Puoi dire 'esegui', 'rivedi' oppure descrivere le modifiche."
+        ),
+        "pt": (
+            "Seu plano está pronto para aprovação. Informe o que você deseja fazer:\n\n"
+            "• **Executar o plano** — iniciar todas as etapas\n"
+            "• **Revisar passo a passo** — percorrer cada etapa antes da execução\n"
+            "• **Fazer ajustes** — modificar ou ajustar o plano\n\n"
+            "Basta dizer 'executar', 'revisar' ou descrever suas alterações."
+        ),
+        "cs": (
+            "Váš plán je připraven ke schválení. Dejte mi vědět, co chcete udělat:\n\n"
+            "• **Spustit plán** — spustit všechny kroky\n"
+            "• **Projít krok za krokem** — projít každý krok před spuštěním\n"
+            "• **Provést úpravy** — plán upravit nebo doplnit\n\n"
+            "Stačí říct 'spustit', 'zkontrolovat' nebo popsat změny."
+        ),
+        "hu": (
+            "A terv jóváhagyásra kész. Kérem, jelezze, mit szeretne tenni:\n\n"
+            "• **Terv végrehajtása** — az összes lépés indítása\n"
+            "• **Lépésenkénti áttekintés** — minden lépés áttekintése végrehajtás előtt\n"
+            "• **Módosítások** — a terv módosítása vagy finomítása\n\n"
+            "Mondja, hogy 'végrehajtás', 'áttekintés', vagy írja le a módosításokat."
+        ),
+        "zh": (
+            "您的计划已准备好审批。请告诉我您想执行哪个操作：\n\n"
+            "• **执行计划** — 开始运行所有步骤\n"
+            "• **逐步审阅** — 执行前逐步查看每个步骤\n"
+            "• **修改计划** — 修改或调整计划\n\n"
+            "您可以直接说“执行”、“审阅”，或描述您的修改。"
+        ),
+        "ja": (
+            "プランは承認待ちです。次に行う操作を教えてください。\n\n"
+            "• **プランを実行** — すべてのステップを開始\n"
+            "• **ステップごとに確認** — 実行前に各ステップを確認\n"
+            "• **修正する** — プランを変更・調整\n\n"
+            "'実行'、'確認'、または変更内容を入力してください。"
+        ),
+    },
+    "journey.plan_approved_next_actions": {
+        "en": (
+            "Your plan has been approved! To confirm, would you like to:\n\n"
+            "• **Review step by step** — walk through each step in detail before execution\n"
+            "• **Execute the plan** — start running all steps\n"
+            "• **Make amendments** — adjust any steps in the journey\n\n"
+            "Please let me know how you'd like to proceed."
+        ),
+        "de": (
+            "Ihr Plan wurde genehmigt. Möchten Sie zur Bestätigung:\n\n"
+            "• **Schritt für Schritt prüfen** — jeden Schritt vor der Ausführung im Detail durchgehen\n"
+            "• **Den Plan ausführen** — alle Schritte starten\n"
+            "• **Änderungen vornehmen** — Schritte in der Journey anpassen\n\n"
+            "Bitte teilen Sie mir mit, wie Sie fortfahren möchten."
+        ),
+        "fr": (
+            "Votre plan a été approuvé. Souhaitez-vous maintenant :\n\n"
+            "• **Revoir étape par étape** — parcourir chaque étape en détail avant l'exécution\n"
+            "• **Exécuter le plan** — lancer toutes les étapes\n"
+            "• **Apporter des modifications** — ajuster des étapes du parcours\n\n"
+            "Indiquez-moi comment vous souhaitez procéder."
+        ),
+        "it": (
+            "Il tuo piano è stato approvato. Vuoi ora:\n\n"
+            "• **Rivedere passo per passo** — esaminare ogni passaggio in dettaglio prima dell'esecuzione\n"
+            "• **Eseguire il piano** — avviare tutti i passaggi\n"
+            "• **Apportare modifiche** — adattare i passaggi del percorso\n\n"
+            "Fammi sapere come desideri procedere."
+        ),
+        "pt": (
+            "Seu plano foi aprovado. Você gostaria de:\n\n"
+            "• **Revisar passo a passo** — percorrer cada etapa em detalhe antes da execução\n"
+            "• **Executar o plano** — iniciar todas as etapas\n"
+            "• **Fazer ajustes** — ajustar etapas da jornada\n\n"
+            "Informe como você gostaria de prosseguir."
+        ),
+        "cs": (
+            "Váš plán byl schválen. Chcete nyní:\n\n"
+            "• **Projít krok za krokem** — podrobně projít každý krok před spuštěním\n"
+            "• **Spustit plán** — spustit všechny kroky\n"
+            "• **Provest úpravy** — upravit kroky cesty\n\n"
+            "Dejte mi prosím vědět, jak chcete pokračovat."
+        ),
+        "hu": (
+            "A terv jóváhagyva. Szeretné most:\n\n"
+            "• **Lépésenként áttekinteni** — minden lépést részletesen áttekinteni a végrehajtás előtt\n"
+            "• **Végrehajtani a tervet** — az összes lépést elindítani\n"
+            "• **Módosításokat végezni** — a folyamat lépéseit módosítani\n\n"
+            "Kérem, jelezze, hogyan szeretne továbblépni."
+        ),
+        "zh": (
+            "您的计划已获批准。您希望现在：\n\n"
+            "• **逐步审阅** — 执行前详细查看每个步骤\n"
+            "• **执行计划** — 开始运行所有步骤\n"
+            "• **修改计划** — 调整旅程中的步骤\n\n"
+            "请告诉我您希望如何进行。"
+        ),
+        "ja": (
+            "プランが承認されました。次のいずれかを選んでください。\n\n"
+            "• **ステップごとに確認** — 実行前に各ステップを詳しく確認\n"
+            "• **プランを実行** — すべてのステップを開始\n"
+            "• **修正する** — ジャーニーのステップを調整\n\n"
+            "どのように進めるか教えてください。"
+        ),
+    },
+    "journey.approved_clarification": {
+        "en": (
+            "Your plan is already approved. Please let me know what you'd like to do next:\n\n"
+            "• **Execute the plan** — start running all steps\n"
+            "• **Review step by step** — walk through each step before execution\n"
+            "• **Make amendments** — modify or adjust the plan\n\n"
+            "Just say 'execute', 'review', or describe your changes."
+        ),
+        "de": (
+            "Ihr Plan ist bereits genehmigt. Bitte teilen Sie mir mit, was Sie als Nächstes tun möchten:\n\n"
+            "• **Den Plan ausführen** — alle Schritte starten\n"
+            "• **Schritt für Schritt prüfen** — jeden Schritt vor der Ausführung durchgehen\n"
+            "• **Änderungen vornehmen** — den Plan ändern oder anpassen\n\n"
+            "Sagen Sie einfach 'ausführen', 'prüfen' oder beschreiben Sie Ihre Änderungen."
+        ),
+        "fr": (
+            "Votre plan est déjà approuvé. Dites-moi ce que vous souhaitez faire ensuite :\n\n"
+            "• **Exécuter le plan** — lancer toutes les étapes\n"
+            "• **Revoir étape par étape** — parcourir chaque étape avant l'exécution\n"
+            "• **Apporter des modifications** — modifier ou ajuster le plan\n\n"
+            "Dites simplement 'exécuter', 'revoir' ou décrivez vos changements."
+        ),
+        "it": (
+            "Il tuo piano è già approvato. Dimmi cosa vuoi fare adesso:\n\n"
+            "• **Esegui il piano** — avvia tutti i passaggi\n"
+            "• **Rivedi passo per passo** — esamina ogni passaggio prima dell'esecuzione\n"
+            "• **Apporta modifiche** — modifica o adatta il piano\n\n"
+            "Puoi dire 'esegui', 'rivedi' oppure descrivere le modifiche."
+        ),
+        "pt": (
+            "Seu plano já está aprovado. Informe o que você deseja fazer agora:\n\n"
+            "• **Executar o plano** — iniciar todas as etapas\n"
+            "• **Revisar passo a passo** — percorrer cada etapa antes da execução\n"
+            "• **Fazer ajustes** — modificar ou ajustar o plano\n\n"
+            "Basta dizer 'executar', 'revisar' ou descrever suas alterações."
+        ),
+        "cs": (
+            "Váš plán je již schválen. Dejte mi vědět, co chcete udělat dál:\n\n"
+            "• **Spustit plán** — spustit všechny kroky\n"
+            "• **Projít krok za krokem** — projít každý krok před spuštěním\n"
+            "• **Provést úpravy** — plán upravit nebo doplnit\n\n"
+            "Stačí říct 'spustit', 'zkontrolovat' nebo popsat změny."
+        ),
+        "hu": (
+            "A terv már jóváhagyott. Kérem, jelezze, mit szeretne tenni most:\n\n"
+            "• **Terv végrehajtása** — az összes lépés indítása\n"
+            "• **Lépésenkénti áttekintés** — minden lépés áttekintése végrehajtás előtt\n"
+            "• **Módosítások** — a terv módosítása vagy finomítása\n\n"
+            "Mondja, hogy 'végrehajtás', 'áttekintés', vagy írja le a módosításokat."
+        ),
+        "zh": (
+            "您的计划已获批准。请告诉我您接下来想执行哪个操作：\n\n"
+            "• **执行计划** — 开始运行所有步骤\n"
+            "• **逐步审阅** — 执行前逐步查看每个步骤\n"
+            "• **修改计划** — 修改或调整计划\n\n"
+            "您可以直接说“执行”、“审阅”，或描述您的修改。"
+        ),
+        "ja": (
+            "プランはすでに承認されています。次に行う操作を教えてください。\n\n"
+            "• **プランを実行** — すべてのステップを開始\n"
+            "• **ステップごとに確認** — 実行前に各ステップを確認\n"
+            "• **修正する** — プランを変更・調整\n\n"
+            "'実行'、'確認'、または変更内容を入力してください。"
+        ),
+    },
     "journey.decision_recorded": {
         "en": "Decision recorded — {decision} for step {step_id}.",
         "de": "Entscheidung erfasst — {decision} für Schritt {step_id}.",
@@ -489,6 +684,17 @@ CATALOG: dict[str, dict[str, str]] = {
         "hu": "elutasítva",
         "zh": "已拒绝",
         "ja": "却下",
+    },
+    "ask_mode.off_topic_refusal": {
+        "en": "I am Reinvention AI. I can help with topics like enterprise products, solutions, assets, services, technology, and learning. Could you rephrase your question around one of these areas?",
+        "de": "Ich bin Reinvention AI. Ich kann bei Themen wie Unternehmensprodukten, Loesungen, Assets, Services, Technologie und Lernen helfen. Koennten Sie Ihre Frage bitte auf einen dieser Bereiche beziehen?",
+        "fr": "Je suis Reinvention AI. Je peux vous aider sur des sujets tels que les produits d'entreprise, les solutions, les actifs, les services, la technologie et l'apprentissage. Pouvez-vous reformuler votre question autour de l'un de ces domaines ?",
+        "it": "Sono Reinvention AI. Posso aiutarti su temi come prodotti aziendali, soluzioni, asset, servizi, tecnologia e apprendimento. Potresti riformulare la tua domanda su uno di questi ambiti?",
+        "pt": "Eu sou a Reinvention AI. Posso ajudar com temas como produtos empresariais, solucoes, ativos, servicos, tecnologia e aprendizado. Voce poderia reformular sua pergunta em uma dessas areas?",
+        "cs": "Jsem Reinvention AI. Mohu pomoci s tematy jako podnikove produkty, reseni, aktiva, sluzby, technologie a vzdelavani. Muzete prosim svou otazku preformulovat na jednu z techto oblasti?",
+        "hu": "A Reinvention AI vagyok. Tudok segiteni olyan temakban, mint a vallalati termekek, megoldasok, eszkozok, szolgaltatasok, technologia es tanulas. At tudna fogalmazni a kerdeset ezen teruletek egyiken?",
+        "zh": "我是 Reinvention AI。我可以帮助处理企业产品、解决方案、资产、服务、技术和学习等主题。您可以围绕这些领域之一重新表述您的问题吗？",
+        "ja": "私は Reinvention AI です。企業向け製品、ソリューション、アセット、サービス、テクノロジー、学習に関するトピックを支援できます。これらのいずれかの領域に沿って質問を言い換えていただけますか。",
     },
     # -- Error codes --------------------------------------------------------
     "error.internal": {

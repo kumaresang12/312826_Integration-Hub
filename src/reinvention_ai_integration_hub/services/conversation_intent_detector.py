@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING
 
 from core.mcp_connector import MCPConnector
 from models.chat_completion import ChatCompletionRequest, ChatMessage
+from utils.locale import build_locale_instruction
 
 if TYPE_CHECKING:
     from models.tenant_config import TenantConfig
@@ -239,6 +240,106 @@ def _build_context_block(
     return "\n\n".join(parts)
 
 
+_DECLINE_PLAN_CHANGE_REPLIES = {
+    "no",
+    "n",
+    "nope",
+    "no thanks",
+    "no thank you",
+    "nah",
+    "nothing",
+    "no changes",
+    "no modifications",
+    "no updates",
+    "all good",
+    "looks good",
+    "im good",
+    "i'm good",
+    "nein",
+    "nein danke",
+    "keine anderungen",
+    "keine aenderungen",
+    "keine modifikationen",
+    "passt so",
+    "alles gut",
+    "non",
+    "aucun changement",
+    "pas de changement",
+    "nessuna modifica",
+    "sem alteracoes",
+    "sem modificacoes",
+}
+
+_PLAN_CHANGE_PROMPT_MARKERS = (
+    "add",
+    "amend",
+    "amendment",
+    "change",
+    "modify",
+    "modification",
+    "adjust",
+    "update",
+    "revise",
+    "alter",
+    "edit",
+    "make changes",
+    "make amendments",
+    "anderung",
+    "aenderung",
+    "modifikation",
+)
+
+
+def _normalise_short_reply(text: str) -> str:
+    """Normalize a short free-text reply for conservative intent correction."""
+    lowered = text.strip().lower()
+    lowered = re.sub(r"[^\w\s']", " ", lowered, flags=re.UNICODE)
+    lowered = re.sub(r"\s+", " ", lowered).strip()
+    return lowered
+
+
+def _latest_user_and_previous_assistant(
+    messages: list[ChatMessage],
+) -> tuple[str, str]:
+    """Return latest user text and nearest assistant message before it."""
+    latest_user_index: int | None = None
+    latest_user = ""
+    for index in range(len(messages) - 1, -1, -1):
+        msg = messages[index]
+        if msg.role == "user" and msg.content:
+            latest_user_index = index
+            latest_user = str(msg.content)
+            break
+    if latest_user_index is None:
+        return "", ""
+
+    previous_assistant = ""
+    for index in range(latest_user_index - 1, -1, -1):
+        msg = messages[index]
+        if msg.role == "assistant" and msg.content:
+            previous_assistant = str(msg.content)
+            break
+    return latest_user, previous_assistant
+
+
+def _declines_plan_changes_after_change_prompt(
+    messages: list[ChatMessage],
+) -> bool:
+    """True when a short negative reply declines changes to a ready plan."""
+    latest_user, previous_assistant = _latest_user_and_previous_assistant(messages)
+    if not latest_user or not previous_assistant:
+        return False
+
+    user_reply = _normalise_short_reply(latest_user)
+    if user_reply not in _DECLINE_PLAN_CHANGE_REPLIES:
+        return False
+
+    assistant_text = _normalise_short_reply(previous_assistant)
+    mentions_plan = "plan" in assistant_text or "journey" in assistant_text
+    mentions_change = any(marker in assistant_text for marker in _PLAN_CHANGE_PROMPT_MARKERS)
+    return mentions_plan and mentions_change
+
+
 class ConversationIntentDetector:
 
     async def detect_ppt_word_response(
@@ -457,7 +558,11 @@ class ConversationIntentDetector:
 
         try:
             parsed = await self._llm_classify(
-                request.messages, system_prompt, tenant_config, valid
+                request.messages,
+                system_prompt,
+                tenant_config,
+                valid,
+                locale=getattr(request, "locale", None),
             )
             if parsed:
                 intent = parsed["intent"]
@@ -478,12 +583,26 @@ class ConversationIntentDetector:
         tenant_config,
         valid_intents: set[str],
         conversation_summary: str | None = None,
+        locale: str | None = None,
     ) -> dict | None:
         """Send a classification request to the LLM and parse the JSON response.
 
         Returns the parsed dict on success, or None on failure.
         """
         context_block = _build_context_block(messages, conversation_summary)
+
+        locale_instruction = build_locale_instruction(locale)
+        locale_directive = (
+            "The user may respond in any language. Classify intent semantically "
+            "across languages. Output ONLY the JSON object with intent labels "
+            "exactly as specified in this prompt (English labels, unchanged)."
+        )
+        if locale_instruction:
+            system_prompt = (
+                f"{system_prompt}\n\n{locale_instruction}\n\n{locale_directive}"
+            )
+        else:
+            system_prompt = f"{system_prompt}\n\n{locale_directive}"
 
         _classifier_req = ChatCompletionRequest(
             model=os.getenv("CHAT_MODEL", "bedrock-claude-3-5-sonnet"),
@@ -531,6 +650,7 @@ class ConversationIntentDetector:
         messages: list[ChatMessage],
         tenant_config=None,
         conversation_summary: str | None = None,
+        locale: str | None = None,
     ) -> str:
         """Classify an ask-mode query as 'workflow' or 'general'.
 
@@ -593,6 +713,7 @@ class ConversationIntentDetector:
             parsed = await self._llm_classify(
                 messages, system_prompt, tenant_config, valid,
                 conversation_summary=conversation_summary,
+                locale=locale,
             )
             if parsed:
                 intent = parsed["intent"]
@@ -645,7 +766,11 @@ class ConversationIntentDetector:
 
         try:
             parsed = await self._llm_classify(
-                request.messages, system_prompt, tenant_config, valid
+                request.messages,
+                system_prompt,
+                tenant_config,
+                valid,
+                locale=getattr(request, "locale", None),
             )
             if parsed:
                 intent = parsed["intent"]
@@ -697,7 +822,11 @@ class ConversationIntentDetector:
 
         try:
             parsed = await self._llm_classify(
-                request.messages, system_prompt, tenant_config, valid
+                request.messages,
+                system_prompt,
+                tenant_config,
+                valid,
+                locale=getattr(request, "locale", None),
             )
             if parsed:
                 intent = parsed["intent"]
@@ -789,7 +918,7 @@ class ConversationIntentDetector:
     # ── HITL step decision detection (LLM-based) ──────────────────────────
 
     async def detect_step_decision_intent(
-        self, message: str, tenant_config=None
+        self, message: str, tenant_config=None, locale: str | None = None
     ) -> dict | None:
         """Detect if a user message is approving or rejecting a paused HITL step.
 
@@ -821,7 +950,13 @@ class ConversationIntentDetector:
         msgs = [ChatMessage(role="user", content=message)]
 
         try:
-            parsed = await self._llm_classify(msgs, system_prompt, tenant_config, valid)
+            parsed = await self._llm_classify(
+                msgs,
+                system_prompt,
+                tenant_config,
+                valid,
+                locale=locale,
+            )
             if parsed:
                 intent = parsed["intent"]
                 logger.info("[HITL_INTENT] LLM classified: %s", intent)
@@ -876,7 +1011,11 @@ class ConversationIntentDetector:
 
         try:
             parsed = await self._llm_classify(
-                request.messages, system_prompt, tenant_config, valid
+                request.messages,
+                system_prompt,
+                tenant_config,
+                valid,
+                locale=getattr(request, "locale", None),
             )
             if parsed:
                 intent = parsed["intent"]
@@ -923,6 +1062,7 @@ class ConversationIntentDetector:
         execution_progress: str | None = None,
         has_active_form: bool = False,
         conversation_summary: str | None = None,
+        locale: str | None = None,
     ) -> UnifiedRoutingResult:
         """Single LLM call for unified intent classification.
 
@@ -995,6 +1135,7 @@ class ConversationIntentDetector:
             parsed = await self._llm_classify(
                 messages, system_prompt, tenant_config, valid_intents,
                 conversation_summary=conversation_summary,
+                locale=locale,
             )
             if parsed:
                 intent = parsed.get("intent", "neither")
@@ -1084,6 +1225,11 @@ class ConversationIntentDetector:
                 "and the user says 'no', 'nope', 'no thanks', 'nah', 'I'm good', 'nothing', "
                 "'no changes', 'all good', 'looks good', 'no modifications' → 'approve' "
                 "(they are declining modifications, meaning they are satisfied with the plan)\n"
+                "- The same decline-modifications rule applies across languages. Examples: "
+                "German 'nein', 'nein danke', 'keine Aenderungen', 'passt so'; "
+                "French 'non', 'aucun changement'; Italian 'nessuna modifica'; "
+                "Portuguese 'sem alteracoes' all mean 'approve' when they answer "
+                "an add/modify/change prompt\n"
                 "- If user wants to change/add/remove steps → 'modify'\n"
                 "- If user EXPLICITLY wants to see details or walk through steps step-by-step "
                 "(e.g. 'walk me through', 'show me each step', 'review the steps', 'step by step', "

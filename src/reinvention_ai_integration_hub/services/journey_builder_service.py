@@ -1071,7 +1071,9 @@ class JourneyBuilderService:
 
                 decision_intent = (
                     await self._intent_detector.detect_step_decision_intent(
-                        last_user_content, tenant_config
+                        last_user_content,
+                        tenant_config,
+                        locale=getattr(request, "locale", None),
                     )
                 )
                 if decision_intent:
@@ -1194,6 +1196,7 @@ class JourneyBuilderService:
                             await self._intent_detector.classify_ask_mode_query(
                                 request.messages, tenant_config,
                                 conversation_summary=request.conversation_summary.to_context_text() if request.conversation_summary else None,
+                                locale=getattr(request, "locale", None),
                             )
                         )
                         if _query_type == "workflow":
@@ -1490,6 +1493,7 @@ class JourneyBuilderService:
                         execution_progress=_early_exec_progress,
                         has_active_form=_dynamic_has_form,
                         conversation_summary=request.conversation_summary.to_context_text() if request.conversation_summary else None,
+                        locale=getattr(request, "locale", None),
                     )
                 )
 
@@ -1536,6 +1540,7 @@ class JourneyBuilderService:
                             has_execution_data=False,
                             has_active_form=True,
                             conversation_summary=request.conversation_summary.to_context_text() if request.conversation_summary else None,
+                            locale=getattr(request, "locale", None),
                         )
                     )
                     if _form_routing and _form_routing.intent == "neither":
@@ -1554,6 +1559,8 @@ class JourneyBuilderService:
 
                 _ask_start = _ask_time.time()
                 logger.info("[ASK_MODE] Ask mode activated for tenant=%s", tenant_id)
+                _ask_locale = resolve_locale(getattr(request, "locale", None))
+                _off_topic_refusal = t("ask_mode.off_topic_refusal", _ask_locale)
 
                 # LLM-only fallback prompt — used whenever all enterprise
                 # sources are exhausted or refuse the question.
@@ -1579,10 +1586,8 @@ class JourneyBuilderService:
                     "allowed if you are certain they are correct. "
                     "If the user asks a personal, off-topic, or non-business question "
                     "(e.g. cooking, weather, entertainment, personal advice, geography "
-                    "trivia, or general knowledge unrelated to professional work), respond: "
-                    '"I am Reinvention AI. I can help with topics like enterprise products, '
-                    "solutions, assets, services, technology, and learning. "
-                    'Could you rephrase your question around one of these areas?"\n\n'
+                    "trivia, or general knowledge unrelated to professional work), respond with this exact sentence: "
+                    f'"{_off_topic_refusal}"\n\n'
                     "Be clear, concise, and professionally toned. "
                     "Do not mention that enterprise memory was unavailable. "
                     "Do not use emojis or decorative characters.\n\n"
@@ -1741,6 +1746,7 @@ class JourneyBuilderService:
                 request.messages.insert(
                     0, ChatMessage(role="system", content=_ask_skill)
                 )
+                self._apply_locale_instruction(request)
                 logger.info(
                     "🧩 [ASK_MODE] %s skill injected — %d chars",
                     _ask_skill_name,
@@ -1811,6 +1817,7 @@ class JourneyBuilderService:
                     request.messages.insert(
                         0, ChatMessage(role="system", content=_llm_fallback_prompt)
                     )
+                    self._apply_locale_instruction(request)
                     # Suppress EM context injection while preserving telemetry
                     # fields (similarity, chunk counts, source names) for the
                     # ``ask_mode_context`` event.
@@ -2031,6 +2038,7 @@ class JourneyBuilderService:
                     request.messages.insert(
                         0, ChatMessage(role="system", content=_llm_fallback_prompt)
                     )
+                    self._apply_locale_instruction(request)
                     # Remove any injected EM context from user messages
                     request.messages = [
                         _msg for _msg in request.messages
@@ -4125,13 +4133,12 @@ class JourneyBuilderService:
                                         f"\n<!-- workflow_id: `{workflow_id}` -->"
                                     )
 
+                                    _locale = resolve_locale(
+                                        getattr(request, "locale", None)
+                                    )
                                     reply_text = (
-                                        f"Your plan has been approved! To confirm, would you like to:\n\n"
-                                        f" • Review step by step - Walk through each step in detail before execution\n"
-                                        f" • Execute the plan - start running all steps\n"
-                                        f" • Make amendments - Adjust any steps in the journey\n\n"
-                                        f"Please let me know how you'd like to proceed."
-                                        f"{payload_comment}{wf_id_marker}"
+                                        t("journey.plan_approved_next_actions", _locale)
+                                        + f"{payload_comment}{wf_id_marker}"
                                     )
                             else:  # request_changes
                                 wf = _state_dict_to_workflow(
@@ -4794,22 +4801,14 @@ class JourneyBuilderService:
                             _fallback_wf_id,
                         )
                         if _fallback_guard_state == WorkflowState.PLAN_READY:
-                            clarify_msg = (
-                                "Your plan is ready for approval. "
-                                "Please let me know what you'd like to do:\n\n"
-                                " • **Execute the plan** — start running all steps\n"
-                                " • **Review step by step** — walk through each step before execution\n"
-                                " • **Make amendments** — modify or adjust the plan\n\n"
-                                "Just say 'execute', 'review', or describe your changes."
+                            clarify_msg = t(
+                                "journey.plan_ready_clarification",
+                                resolve_locale(getattr(request, "locale", None)),
                             )
                         else:  # APPROVED
-                            clarify_msg = (
-                                "I want to make sure I understand correctly. "
-                                "You've approved the plan - Would you like me to:\n\n"
-                                " • **Review step by step** — walk through each step in detail before execution\n"
-                                " • **Execute the plan** — start running all steps\n"
-                                " • **Make amendments** — adjust any steps in the journey\n\n"
-                                "Please let me know how you'd like to proceed."
+                            clarify_msg = t(
+                                "journey.approved_clarification",
+                                resolve_locale(getattr(request, "locale", None)),
                             )
                         yield f"data: {json.dumps({'type': 'content', 'content': clarify_msg})}\n\n"
                         yield f"data: {json.dumps(EventBuilder.create_stream_end_event(tenant_id=tenant_id, transaction_id=transaction_id, session_id=getattr(request, 'session_id', None), product_caller=product_caller, is_task_complete=True, task_name='planning', task_response='awaiting_clarification', total_time_ms=int((_plan_time.time() - _plan_start) * 1000), total_chunks=1, total_characters=len(clarify_msg)))}\n\n"
@@ -7446,6 +7445,21 @@ class JourneyBuilderService:
                 '{"intent": "journey"}\n'
                 '{"intent": "general"}'
             )
+
+        _locale_instruction = build_locale_instruction(
+            resolve_locale(getattr(request, "locale", None))
+        )
+        _locale_directive = (
+            "The user's message may be in any language. Classify intent semantically "
+            "across languages. Output must remain the exact JSON format above with "
+            "English enum values only."
+        )
+        if _locale_instruction:
+            system_prompt = (
+                f"{system_prompt}\n\n{_locale_instruction}\n\n{_locale_directive}"
+            )
+        else:
+            system_prompt = f"{system_prompt}\n\n{_locale_directive}"
 
         classifier_model = os.getenv("CLASSIFIER_MODEL") or os.getenv(
             "CHAT_MODEL", "auto"

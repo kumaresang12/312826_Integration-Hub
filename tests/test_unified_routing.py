@@ -379,6 +379,26 @@ class TestClassifyUnifiedIntentLLMPath:
         system_prompt = mock_classify.call_args[0][1]  # second positional arg
         assert "FORM CONTEXT" in system_prompt
 
+    @pytest.mark.asyncio
+    async def test_unified_classifier_receives_locale(self):
+        detector = ConversationIntentDetector()
+        msgs = _make_messages("ausführen")
+        llm_resp = {"intent": "execute", "phases": [], "step_ids": []}
+
+        with patch.object(
+            detector, "_llm_classify", new_callable=AsyncMock, return_value=llm_resp
+        ) as mock_classify:
+            result = await detector.classify_unified_intent(
+                messages=msgs,
+                tenant_config=FAKE_TENANT,
+                workflow_state="APPROVED",
+                has_execution_data=False,
+                locale="de",
+            )
+
+        assert result.intent == "execute"
+        assert mock_classify.call_args.kwargs.get("locale") == "de"
+
 
 class TestUnifiedIntentResultProperties:
     """Tests for UnifiedIntentResult helper properties and to_execution_result."""

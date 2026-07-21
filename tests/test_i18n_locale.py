@@ -134,6 +134,16 @@ class TestTranslate:
         assert isinstance(msg, str)
         assert msg  # non-empty
 
+    def test_plan_ready_prompt_localized_in_german(self):
+        msg = t("journey.plan_ready_clarification", "de")
+        assert "Ihr Plan" in msg
+        assert "execute" not in msg.lower()
+
+    def test_approved_prompt_localized_in_german(self):
+        msg = t("journey.plan_approved_next_actions", "de")
+        assert "genehmigt" in msg.lower()
+        assert "Your plan has been approved" not in msg
+
 
 # --------------------------------------------------------------------------- #
 # event key lookups
