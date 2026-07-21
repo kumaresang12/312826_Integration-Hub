@@ -2315,7 +2315,7 @@
           "Accept": "application/json",
           "X-API-KEY": "ihagentkey123"
         },
-        "timeout": 620,
+        "timeout": 1820,
         "auth": {
           "type": "api_key",
           "api_key": "ihagentkey123"
@@ -2815,7 +2815,7 @@
       "provider": "Reinvention AI",
       "url": "${ENVIRONMENT_URL}/riai/ih-agent/orchestrator",
       "version": "1.0.0",
-      "documentationUrl": "https://${SUBDOMAIN_NAME}-ih-agents.${DOMAIN_NAME}/riai/agent/reverseengineer/",
+      "documentationUrl": "${ENVIRONMENT_URL}/riai/ih-agent/orchestrator/docs",
       "capabilities": {
         "streaming": false,
         "pushNotifications": false,
