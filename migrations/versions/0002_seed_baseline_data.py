@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import uuid
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Sequence, Union
@@ -90,19 +91,7 @@ def _parse_iso_datetime(value: Any) -> datetime | None:
 def upgrade() -> None:
     bind = op.get_bind()
 
-    app_env = os.environ.get("APP_ENV")
-    if not app_env:
-        raise RuntimeError(
-            "APP_ENV environment variable is required to run seed migration "
-            "(valid values: dev01, demo01, demo02, uat01, perf01)"
-        )
-
-    seed_dir = Path(__file__).resolve().parents[2] / "migrations" / "seed_data" / app_env
-    if not seed_dir.is_dir():
-        raise RuntimeError(
-            f"No seed data directory found for APP_ENV={app_env!r}. "
-            f"Expected: {seed_dir}"
-        )
+    seed_dir = Path(__file__).resolve().parents[2] / "migrations" / "seed_data"
 
     tenants_path = seed_dir / "tenant_configs.json"
     agents_path = seed_dir / "agents.json"
@@ -116,7 +105,6 @@ def upgrade() -> None:
             tenant_id,
             tenant_name,
             litellm_proxy_url,
-            litellm_api_key,
             llm_cache_config,
             mcp_server_urls,
             mcp_allowed_tools,
@@ -132,7 +120,6 @@ def upgrade() -> None:
             :tenant_id,
             :tenant_name,
             :litellm_proxy_url,
-            :litellm_api_key,
             CAST(:llm_cache_config AS jsonb),
             :mcp_server_urls,
             :mcp_allowed_tools,
@@ -148,7 +135,6 @@ def upgrade() -> None:
         ON CONFLICT (tenant_id) DO UPDATE SET
             tenant_name = EXCLUDED.tenant_name,
             litellm_proxy_url = EXCLUDED.litellm_proxy_url,
-            litellm_api_key = EXCLUDED.litellm_api_key,
             llm_cache_config = EXCLUDED.llm_cache_config,
             mcp_server_urls = EXCLUDED.mcp_server_urls,
             mcp_allowed_tools = EXCLUDED.mcp_allowed_tools,
@@ -170,7 +156,6 @@ def upgrade() -> None:
                 "tenant_id": tenant["tenant_id"],
                 "tenant_name": tenant["tenant_name"],
                 "litellm_proxy_url": tenant["litellm_proxy_url"],
-                "litellm_api_key": tenant.get("litellm_api_key"),
                 "llm_cache_config": json.dumps(tenant.get("llm_cache_config")),
                 "mcp_server_urls": json.dumps(tenant.get("mcp_server_urls", [])),
                 "mcp_allowed_tools": json.dumps(tenant.get("mcp_allowed_tools")),
@@ -298,32 +283,139 @@ def upgrade() -> None:
             },
         )
 
+    # -----------------------------------------------------------------------
+    # Context builder configs and sources
+    # -----------------------------------------------------------------------
+    ctx_path = seed_dir / "context_builder_config.json"
+    ctx_tenants = _load_json_array(ctx_path)
+
+    ctx_settings_stmt = sa.text(
+        """
+        INSERT INTO ih_context_builder_configs (
+            tenant_id,
+            enabled,
+            retrieval_strategy,
+            max_context_chars,
+            fallback_to_llm_only,
+            retrieval_triggers,
+            project_context,
+            chat_context
+        ) VALUES (
+            :tenant_id,
+            :enabled,
+            :retrieval_strategy,
+            :max_context_chars,
+            :fallback_to_llm_only,
+            CAST(:retrieval_triggers AS jsonb),
+            CAST(:project_context AS jsonb),
+            CAST(:chat_context AS jsonb)
+        )
+        ON CONFLICT (tenant_id) DO UPDATE SET
+            enabled = EXCLUDED.enabled,
+            retrieval_strategy = EXCLUDED.retrieval_strategy,
+            max_context_chars = EXCLUDED.max_context_chars,
+            fallback_to_llm_only = EXCLUDED.fallback_to_llm_only,
+            retrieval_triggers = EXCLUDED.retrieval_triggers,
+            project_context = EXCLUDED.project_context,
+            chat_context = EXCLUDED.chat_context
+        """
+    )
+
+    ctx_source_stmt = sa.text(
+        """
+        INSERT INTO ih_context_builder_sources (
+            id,
+            tenant_id,
+            name,
+            enabled,
+            priority,
+            ask_mode,
+            event_source,
+            requires_synthesis,
+            applicable_phases,
+            enterprise_memory
+        ) VALUES (
+            :id,
+            :tenant_id,
+            :name,
+            :enabled,
+            :priority,
+            :ask_mode,
+            :event_source,
+            :requires_synthesis,
+            :applicable_phases,
+            CAST(:enterprise_memory AS jsonb)
+        )
+        ON CONFLICT (tenant_id, name) DO UPDATE SET
+            enabled = EXCLUDED.enabled,
+            priority = EXCLUDED.priority,
+            ask_mode = EXCLUDED.ask_mode,
+            event_source = EXCLUDED.event_source,
+            requires_synthesis = EXCLUDED.requires_synthesis,
+            applicable_phases = EXCLUDED.applicable_phases,
+            enterprise_memory = EXCLUDED.enterprise_memory
+        """
+    )
+
+    for ctx_tenant in ctx_tenants:
+        ctx_tenant_id = ctx_tenant["tenant_id"]
+        bind.execute(
+            ctx_settings_stmt,
+            {
+                "tenant_id": ctx_tenant_id,
+                "enabled": ctx_tenant.get("enabled", True),
+                "retrieval_strategy": ctx_tenant.get("retrieval_strategy", "priority"),
+                "max_context_chars": ctx_tenant.get("max_context_chars", 30000),
+                "fallback_to_llm_only": ctx_tenant.get("fallback_to_llm_only", True),
+                "retrieval_triggers": json.dumps(ctx_tenant.get("retrieval_triggers")),
+                "project_context": json.dumps(ctx_tenant.get("project_context")),
+                "chat_context": json.dumps(ctx_tenant.get("chat_context")),
+            },
+        )
+        for source in ctx_tenant.get("context_sources", []):
+            bind.execute(
+                ctx_source_stmt,
+                {
+                    "id": str(uuid.uuid4()),
+                    "tenant_id": ctx_tenant_id,
+                    "name": source["name"],
+                    "enabled": source.get("enabled", True),
+                    "priority": source.get("priority", 1),
+                    "ask_mode": source.get("askMode", source.get("ask_mode", False)),
+                    "event_source": source.get("eventSource", source.get("event_source")),
+                    "requires_synthesis": source.get("requires_synthesis", False),
+                    "applicable_phases": source.get("applicable_phases"),
+                    "enterprise_memory": json.dumps(source.get("enterprise_memory", {})),
+                },
+            )
+
 
 def downgrade() -> None:
     bind = op.get_bind()
 
-    app_env = os.environ.get("APP_ENV")
-    if not app_env:
-        raise RuntimeError(
-            "APP_ENV environment variable is required to run seed migration "
-            "(valid values: dev01, demo01, demo02, uat01, perf01)"
-        )
-
-    seed_dir = Path(__file__).resolve().parents[2] / "migrations" / "seed_data" / app_env
-    if not seed_dir.is_dir():
-        raise RuntimeError(
-            f"No seed data directory found for APP_ENV={app_env!r}. "
-            f"Expected: {seed_dir}"
-        )
+    seed_dir = Path(__file__).resolve().parents[2] / "migrations" / "seed_data"
 
     tenants_path = seed_dir / "tenant_configs.json"
     agents_path = seed_dir / "agents.json"
+    ctx_path = seed_dir / "context_builder_config.json"
 
     tenants = _load_json_array_raw(tenants_path)
     agents = _load_json_array_raw(agents_path)
+    ctx_tenants = _load_json_array_raw(ctx_path)
 
-    tenant_ids = [tenant.get("tenant_id") for tenant in tenants if tenant.get("tenant_id")]
-    agent_ids = [agent.get("agent_id") for agent in agents if agent.get("agent_id")]
+    tenant_ids = [t.get("tenant_id") for t in tenants if t.get("tenant_id")]
+    agent_ids = [a.get("agent_id") for a in agents if a.get("agent_id")]
+    ctx_tenant_ids = [t.get("tenant_id") for t in ctx_tenants if t.get("tenant_id")]
+
+    if ctx_tenant_ids:
+        bind.execute(
+            sa.text("DELETE FROM ih_context_builder_sources WHERE tenant_id = ANY(:ids)"),
+            {"ids": ctx_tenant_ids},
+        )
+        bind.execute(
+            sa.text("DELETE FROM ih_context_builder_configs WHERE tenant_id = ANY(:ids)"),
+            {"ids": ctx_tenant_ids},
+        )
 
     if agent_ids:
         bind.execute(

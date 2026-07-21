@@ -27,7 +27,6 @@ def upgrade() -> None:
         sa.Column("tenant_id", sa.String(100), primary_key=True),
         sa.Column("tenant_name", sa.String(255), nullable=False),
         sa.Column("litellm_proxy_url", sa.String(500), nullable=False),
-        sa.Column("litellm_api_key", sa.String(255), nullable=True),
         sa.Column("llm_cache_config", postgresql.JSONB(), nullable=True),
         sa.Column("mcp_server_urls", sa.Text(), nullable=False),
         sa.Column("enable_fallback_agent", sa.Boolean(), server_default="true"),
@@ -105,8 +104,76 @@ def upgrade() -> None:
         postgresql_using="gin",
     )
 
+    # ih_context_builder_configs
+    op.create_table(
+        "ih_context_builder_configs",
+        sa.Column("tenant_id", sa.String(), primary_key=True),
+        sa.Column("enabled", sa.Boolean(), nullable=False, server_default="true"),
+        sa.Column(
+            "retrieval_strategy",
+            sa.String(),
+            nullable=False,
+            server_default="priority",
+        ),
+        sa.Column(
+            "max_context_chars", sa.Integer(), nullable=False, server_default="30000"
+        ),
+        sa.Column(
+            "fallback_to_llm_only",
+            sa.Boolean(),
+            nullable=False,
+            server_default="true",
+        ),
+        sa.Column("retrieval_triggers", postgresql.JSONB(), nullable=True),
+        sa.Column("project_context", postgresql.JSONB(), nullable=True),
+        sa.Column("chat_context", postgresql.JSONB(), nullable=True),
+        sa.Column(
+            "created_at", sa.DateTime(), server_default=sa.text("CURRENT_TIMESTAMP")
+        ),
+        sa.Column(
+            "updated_at", sa.DateTime(), server_default=sa.text("CURRENT_TIMESTAMP")
+        ),
+    )
+
+    # ih_context_builder_sources
+    op.create_table(
+        "ih_context_builder_sources",
+        sa.Column("id", sa.String(), primary_key=True),
+        sa.Column("tenant_id", sa.String(), nullable=False),
+        sa.Column("name", sa.String(), nullable=False),
+        sa.Column("enabled", sa.Boolean(), nullable=False, server_default="true"),
+        sa.Column("priority", sa.Integer(), nullable=False, server_default="1"),
+        sa.Column("ask_mode", sa.Boolean(), nullable=False, server_default="false"),
+        sa.Column("event_source", sa.String(), nullable=True),
+        sa.Column(
+            "requires_synthesis",
+            sa.Boolean(),
+            nullable=False,
+            server_default="false",
+        ),
+        sa.Column("applicable_phases", postgresql.ARRAY(sa.Text()), nullable=True),
+        sa.Column("enterprise_memory", postgresql.JSONB(), nullable=False),
+        sa.Column(
+            "created_at", sa.DateTime(), server_default=sa.text("CURRENT_TIMESTAMP")
+        ),
+        sa.Column(
+            "updated_at", sa.DateTime(), server_default=sa.text("CURRENT_TIMESTAMP")
+        ),
+        sa.UniqueConstraint(
+            "tenant_id", "name", name="uq_ctx_builder_source_tenant_name"
+        ),
+    )
+    op.create_index(
+        "idx_ctx_builder_sources_tenant_id",
+        "ih_context_builder_sources",
+        ["tenant_id"],
+    )
+
 
 def downgrade() -> None:
     """Drop all baseline tables."""
+    op.drop_index("idx_ctx_builder_sources_tenant_id", table_name="ih_context_builder_sources")
+    op.drop_table("ih_context_builder_sources")
+    op.drop_table("ih_context_builder_configs")
     op.drop_table("agent_registry")
     op.drop_table("ih_tenant_configs")
