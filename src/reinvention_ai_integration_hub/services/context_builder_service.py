@@ -2620,7 +2620,17 @@ class ContextBuilderService:
                         )
                     data = await resp.json()
 
-            results: list[str] = data.get("result", [])
+            # The API has been observed to return two shapes:
+            #   1. {"result": [...], "followup_questions": [...], ...}
+            #   2. [...]  (a bare JSON array of result strings)
+            # Handle both so a schema change on the provider side doesn't
+            # crash the whole retrieval pipeline.
+            if isinstance(data, list):
+                results: list[str] = data
+            elif isinstance(data, dict):
+                results = data.get("result", [])
+            else:
+                results = [str(data)]
             if not isinstance(results, list):
                 results = [str(results)]
 
