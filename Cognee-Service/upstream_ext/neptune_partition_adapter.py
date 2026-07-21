@@ -45,6 +45,7 @@ unaffected.
 
 from __future__ import annotations
 
+import asyncio
 import os
 from typing import Any, Dict, List, Optional, Tuple, Type
 
@@ -55,6 +56,13 @@ from cognee.infrastructure.databases.hybrid.neptune_analytics.NeptuneAnalyticsAd
 from cognee.infrastructure.engine import DataPoint
 from cognee.shared.logging_utils import get_logger
 
+try:
+    from cognee.infrastructure.databases.graph.neptune_driver.neptune_utils import (
+        format_neptune_error,
+    )
+except Exception:  # pragma: no cover - fallback if upstream layout changes
+    format_neptune_error = None  # type: ignore[assignment]
+
 logger = get_logger("NeptunePartitionAdapter")
 
 # Property stamped on every node/edge to tag its owning dataset, and the
@@ -62,12 +70,40 @@ logger = get_logger("NeptunePartitionAdapter")
 PARTITION_PROP = "__partition__"
 PARTITION_PARAM = "partition_val"
 
+
+def _escape_relationship_type(relationship_name: str) -> str:
+    """Backtick-escape a Cypher relationship type.
+
+    Relationship names produced by the LLM can contain characters that are
+    illegal in an unquoted openCypher identifier (e.g. dots in
+    ``highest_signal_at_16.5_percent``). Neptune Analytics rejects these with a
+    ValidationException when the type is interpolated raw into the query. Wrap
+    the type in backticks and double any internal backticks so it is always a
+    valid quoted identifier.
+    """
+    return "`" + str(relationship_name).replace("`", "``") + "`"
+
 _PARTITION_ENABLED = os.getenv("GRAPH_DATASET_PARTITION", "").strip().lower() in (
     "1",
     "true",
     "yes",
     "on",
 )
+
+
+def _graph_upsert_concurrency() -> int:
+    """Max concurrent per-relationship edge upserts against Neptune Analytics.
+
+    Neptune's blocking client call is offloaded to a thread (see ``query``
+    override), so this many relationship-type UNWIND queries can be in flight
+    at once. Tune with ``GRAPH_UPSERT_MAX_CONCURRENCY`` (default 8); set to 1
+    to restore fully serial behaviour.
+    """
+    try:
+        val = int(os.getenv("GRAPH_UPSERT_MAX_CONCURRENCY", "8"))
+    except ValueError:
+        val = 8
+    return max(1, val)
 
 
 class PartitionedNeptuneAnalyticsAdapter(NeptuneAnalyticsAdapter):
@@ -121,6 +157,60 @@ class PartitionedNeptuneAnalyticsAdapter(NeptuneAnalyticsAdapter):
             graph_id,
             self._partition,
         )
+
+    # ── Non-blocking query (thread-offloaded) ────────────────────────────
+    async def query(self, query: str, params: Optional[Dict[str, Any]] = None) -> List[Any]:
+        """Run the blocking Neptune Analytics client call off the event loop.
+
+        The upstream ``NeptuneGraphDB.query`` invokes ``self._client.query`` — a
+        synchronous boto3/langchain round-trip — directly inside the coroutine,
+        so it blocks the entire event loop for the full AWS round-trip. That
+        serializes everything cognee tries to overlap: the
+        ``asyncio.gather(add_edges(...), index_graph_edges(...))`` in
+        ``add_data_points`` can't run the Milvus embedding work while a graph
+        write is in flight, and the per-relationship edge upserts in
+        ``add_edges`` can't run concurrently. Offloading the blocking call to a
+        worker thread lets those awaits progress in parallel. botocore
+        low-level clients are thread-safe for issuing calls, so sharing
+        ``self._client`` across threads is safe.
+        """
+        if params is None:
+            params = {}
+        try:
+            result = await asyncio.to_thread(self._client.query, query, params)
+        except Exception as e:  # noqa: BLE001 — mirror parent error semantics
+            error_msg = format_neptune_error(e) if format_neptune_error else str(e)
+            logger.error("Neptune Analytics query failed: %s", error_msg)
+            raise Exception(f"Query execution failed: {error_msg}") from e
+        if isinstance(result, list):
+            return result
+        if isinstance(result, dict):
+            return [result]
+        return [{"result": result}]
+
+    async def _query_with_conflict_retry(
+        self, query: str, params: Dict[str, Any], *, attempts: int = 4
+    ) -> None:
+        """Run a mutating query, retrying transient Neptune write conflicts.
+
+        Parallel ``MERGE`` queries that touch overlapping nodes can surface
+        Neptune Analytics' ``ConcurrentModificationException``. These are
+        transient — retry with a short exponential backoff before giving up.
+        """
+        delay = 0.1
+        for attempt in range(1, attempts + 1):
+            try:
+                await self.query(query, params)
+                return
+            except Exception as exc:  # noqa: BLE001
+                msg = str(exc)
+                is_conflict = (
+                    "ConcurrentModification" in msg or "conflict" in msg.lower()
+                )
+                if not is_conflict or attempt == attempts:
+                    raise
+                await asyncio.sleep(delay)
+                delay *= 2
 
     # ── Partition helpers ────────────────────────────────────────────────
     def _pwhere(self, var: str) -> str:
@@ -192,12 +282,13 @@ class PartitionedNeptuneAnalyticsAdapter(NeptuneAnalyticsAdapter):
         if self._partition is None:
             return await super().add_edge(source_id, target_id, relationship_name, properties)
         props = self._stamp(self._serialize_properties(properties or {}))
+        rel_type = _escape_relationship_type(relationship_name)
         query = f"""
         MATCH (source:{self._GRAPH_NODE_LABEL})
         WHERE id(source) = $source_id
         MATCH (target:{self._GRAPH_NODE_LABEL})
         WHERE id(target) = $target_id
-        MERGE (source)-[r:{relationship_name}]->(target)
+        MERGE (source)-[r:{rel_type}]->(target)
         ON CREATE SET r = $properties, r.updated_at = timestamp()
         ON MATCH SET r = $properties, r.updated_at = timestamp()
         RETURN r
@@ -216,14 +307,24 @@ class PartitionedNeptuneAnalyticsAdapter(NeptuneAnalyticsAdapter):
         for edge in edges:
             edges_by_relationship.setdefault(edge[2], []).append(edge)
 
-        for relationship_name, edges_for_relationship in edges_by_relationship.items():
+        # Neptune's client call is blocking; the ``query`` override offloads it
+        # to a thread, so these per-relationship UNWIND upserts can run
+        # concurrently instead of one serial AWS round-trip after another. A
+        # bounded semaphore caps in-flight writes to avoid overloading the graph
+        # and to keep concurrent-modification conflicts (retried below) rare.
+        semaphore = asyncio.Semaphore(_graph_upsert_concurrency())
+
+        async def _upsert_relationship(
+            relationship_name: str, edges_for_relationship: list
+        ) -> None:
+            rel_type = _escape_relationship_type(relationship_name)
             query = f"""
                 UNWIND $edges AS edge
                 MATCH (source:{self._GRAPH_NODE_LABEL})
                 WHERE id(source) = edge.from_node
                 MATCH (target:{self._GRAPH_NODE_LABEL})
                 WHERE id(target) = edge.to_node
-                MERGE (source)-[r:{relationship_name}]->(target)
+                MERGE (source)-[r:{rel_type}]->(target)
                 ON CREATE SET r = edge.properties, r.updated_at = timestamp()
                 ON MATCH SET r = edge.properties, r.updated_at = timestamp()
                 RETURN count(*) AS edges_processed
@@ -243,7 +344,15 @@ class PartitionedNeptuneAnalyticsAdapter(NeptuneAnalyticsAdapter):
                     for edge in edges_for_relationship
                 ]
             }
-            await self.query(query, params)
+            async with semaphore:
+                await self._query_with_conflict_retry(query, params)
+
+        await asyncio.gather(
+            *[
+                _upsert_relationship(relationship_name, edges_for_relationship)
+                for relationship_name, edges_for_relationship in edges_by_relationship.items()
+            ]
+        )
 
     # ── Reads: filter by __partition__ ───────────────────────────────────
     async def get_graph_data(self) -> Tuple[List[Any], List[Any]]:
