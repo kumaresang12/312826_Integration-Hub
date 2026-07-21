@@ -3,7 +3,6 @@
     "tenant_id": "ihtenant1",
     "tenant_name": "Integration Hub Tenant 1",
     "litellm_proxy_url": "${LITELLM_PROXY_URL}",
-    "litellm_api_key": "${LITELLM_API_KEY}",
     "llm_cache_config": {
       "semantic_cache_embedding_model": "azure-openai-text-embedding-3-large",
       "LLM_SEMANTIC_RERANK_ENABLED": true,

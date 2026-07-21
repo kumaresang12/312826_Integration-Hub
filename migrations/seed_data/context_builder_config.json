@@ -21,7 +21,7 @@
                 "enterprise_memory": {
                     "base_url": "${GENWIZ_SEARCH_URL}",
                     "tenant_id": "emtenant1",
-                    "classification_context": "ticket_data",
+                    "classification_context": "ticket_data_new",
                     "genwiz_retrieval": true,
                     "genwiz_auth_token_url": "${GENWIZ_AUTH_URL}",
                     "genwiz_auth_username_env_var": "GENWIZ_USERNAME",
@@ -75,7 +75,7 @@
                 "enabled": true,
                 "askMode": true,
                 "eventSource": "SAP",
-                "priority": 1,
+                "priority": 3,
                 "enterprise_memory": {
                     "base_url": "${DOCUMENT_API_BASE_URL}",
                     "tenant_id": "emtenant1",
