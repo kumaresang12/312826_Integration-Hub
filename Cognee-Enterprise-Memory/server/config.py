@@ -87,6 +87,15 @@ class Settings:
     upstream_timeout: int = _int("COGNEE_UPSTREAM_TIMEOUT", 120)
     upstream_max_connections: int = _int("COGNEE_UPSTREAM_MAX_CONNECTIONS", 50)
     upstream_max_keepalive: int = _int("COGNEE_UPSTREAM_MAX_KEEPALIVE_CONNECTIONS", 10)
+    # TCP keepalive on the EM->upstream socket. cognify/add hold a single HTTP
+    # request open for minutes while upstream sends NO bytes; an idle gateway/LB
+    # or OS cutoff (~5 min) can silently reset that connection. Enabling
+    # SO_KEEPALIVE (+ per-OS TCP_KEEPIDLE/INTVL/CNT when available) keeps the
+    # socket active at the network layer so it survives the long silent wait.
+    upstream_tcp_keepalive: bool = os.getenv("COGNEE_UPSTREAM_TCP_KEEPALIVE", "true").lower() == "true"
+    upstream_tcp_keepalive_idle_s: int = _int("COGNEE_UPSTREAM_TCP_KEEPALIVE_IDLE_S", 60)
+    upstream_tcp_keepalive_interval_s: int = _int("COGNEE_UPSTREAM_TCP_KEEPALIVE_INTERVAL_S", 30)
+    upstream_tcp_keepalive_count: int = _int("COGNEE_UPSTREAM_TCP_KEEPALIVE_COUNT", 5)
 
     # Upstream paths
     upstream_add_path: str = os.getenv("COGNEE_UPSTREAM_ADD_PATH", "/api/v1/add")
@@ -100,6 +109,14 @@ class Settings:
     # newly added files are built. Set false to restore the legacy behaviour
     # (policy flow wipes the upstream dataset and rebuilds every file each time).
     cognify_incremental: bool = os.getenv("EM_COGNIFY_INCREMENTAL", "true").lower() == "true"
+    # Reconcile a cognify whose EM->upstream connection dropped mid-run. Upstream
+    # keeps processing and finishes even after the connection is lost, so instead
+    # of failing (or, worse, re-firing the heavy cognify), EM polls the upstream
+    # graph until it is built and stable, then reports success. Only triggers on
+    # a transport drop — real HTTP errors still fail fast.
+    cognify_reconcile_enabled: bool = os.getenv("EM_COGNIFY_RECONCILE_ENABLED", "true").lower() == "true"
+    cognify_reconcile_timeout_s: int = _int("EM_COGNIFY_RECONCILE_TIMEOUT_S", 1800)
+    cognify_reconcile_poll_interval_s: int = _int("EM_COGNIFY_RECONCILE_POLL_INTERVAL_S", 15)
     upstream_datasets_path: str = os.getenv("COGNEE_UPSTREAM_DATASETS_PATH", "/api/v1/datasets")
     upstream_visualize_path: str = os.getenv("COGNEE_UPSTREAM_VISUALIZE_PATH", "/api/v1/visualize")
     # Native cognee retrieval endpoint (knowledge/document search).

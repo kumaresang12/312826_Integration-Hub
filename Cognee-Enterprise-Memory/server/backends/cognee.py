@@ -11,6 +11,7 @@ import json
 import logging
 import random
 import re
+import socket
 import time
 from typing import Any, Iterable
 
@@ -23,6 +24,30 @@ from . import BackendError, MemoryBackend
 logger = logging.getLogger(__name__)
 
 _TRANSIENT_STATUS = {408, 502, 503, 504}
+# Marker prefix used by ``_request`` when a call fails at the transport layer
+# (connection dropped/reset) rather than returning an HTTP status. Reconcile
+# logic keys off this to distinguish "lost the connection" from a real error.
+_TRANSPORT_ERROR_PREFIX = "transport:"
+
+
+def _keepalive_socket_options() -> list[tuple[int, int, int]] | None:
+    """Socket options that enable TCP keepalive on the EM->upstream connection.
+
+    cognify/add keep one HTTP request open for minutes while upstream streams
+    nothing back; without keepalive an idle gateway/LB or OS cutoff can reset
+    the socket. ``SO_KEEPALIVE`` is portable; the finer ``TCP_KEEPIDLE/INTVL/
+    CNT`` knobs are added only when the running platform exposes them.
+    """
+    if not settings.upstream_tcp_keepalive:
+        return None
+    opts: list[tuple[int, int, int]] = [(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)]
+    if hasattr(socket, "TCP_KEEPIDLE"):
+        opts.append((socket.IPPROTO_TCP, socket.TCP_KEEPIDLE, settings.upstream_tcp_keepalive_idle_s))
+    if hasattr(socket, "TCP_KEEPINTVL"):
+        opts.append((socket.IPPROTO_TCP, socket.TCP_KEEPINTVL, settings.upstream_tcp_keepalive_interval_s))
+    if hasattr(socket, "TCP_KEEPCNT"):
+        opts.append((socket.IPPROTO_TCP, socket.TCP_KEEPCNT, settings.upstream_tcp_keepalive_count))
+    return opts
 
 
 def _summarise_req(params, json_body, data, files) -> str:
@@ -56,10 +81,17 @@ class CogneeBackend(MemoryBackend):
             max_connections=settings.upstream_max_connections,
             max_keepalive_connections=settings.upstream_max_keepalive,
         )
+        # Custom transport so we can enable TCP keepalive on the socket — long
+        # silent cognify waits otherwise risk an idle connection reset (~5 min).
+        transport = httpx.AsyncHTTPTransport(
+            limits=limits,
+            retries=0,
+            socket_options=_keepalive_socket_options(),
+        )
         self._http = httpx.AsyncClient(
             base_url=settings.upstream_url,
             timeout=settings.upstream_timeout,
-            limits=limits,
+            transport=transport,
         )
         self._jwt: str | None = None
         self._jwt_lock = asyncio.Lock()
@@ -142,6 +174,7 @@ class CogneeBackend(MemoryBackend):
         files: Any | None = None,
         extra_headers: dict[str, str] | None = None,
         timeout: float | None | object = ...,
+        allow_transport_retry: bool = True,
     ) -> httpx.Response:
         await self._ensure_jwt()
         attempt = 0
@@ -176,6 +209,11 @@ class CogneeBackend(MemoryBackend):
                     "upstream transport error attempt=%d %s %s -> %s: %s",
                     attempt, method, path, type(exc).__name__, exc or "(no detail)",
                 )
+                # Non-idempotent long ops (cognify) must NOT be re-fired on a
+                # dropped connection — re-running a heavy build is harmful. Bail
+                # out immediately so the caller can reconcile instead.
+                if not allow_transport_retry:
+                    break
             else:
                 dt = (time.perf_counter() - t0) * 1000
                 tracing.record_upstream(
@@ -207,7 +245,7 @@ class CogneeBackend(MemoryBackend):
             )
             await asyncio.sleep(backoff / 1000 + random.random() * 0.05)
         if last_exc:
-            raise BackendError(502, f"transport: {last_exc}")
+            raise BackendError(502, f"{_TRANSPORT_ERROR_PREFIX} {last_exc}")
         return resp  # type: ignore[return-value]
 
     # ── MemoryBackend impl ───────────────────────────────────────────
@@ -260,18 +298,103 @@ class CogneeBackend(MemoryBackend):
         except ValueError:
             return {"status": "ok", "raw": resp.text[:240]}
 
+    # ── Cognify drop reconciliation ──────────────────────────────────
+    async def _graph_counts(self, dataset_name: str) -> tuple[int, int] | None:
+        """(node_count, edge_count) for a dataset's graph, or None if unavailable."""
+        try:
+            data = await self.get_graph_json(dataset_name)
+        except Exception as exc:  # noqa: BLE001 — advisory signal only
+            logger.debug("reconcile: graph counts unavailable for %s: %s", dataset_name, exc)
+            return None
+        return (
+            int(data.get("total_nodes_in_dataset") or 0),
+            int(data.get("total_edges_in_dataset") or 0),
+        )
+
+    @staticmethod
+    def _is_transport_drop(exc: BackendError) -> bool:
+        return exc.status == 502 and str(exc.detail).startswith(_TRANSPORT_ERROR_PREFIX)
+
+    async def _await_cognify_completion(
+        self, dataset_name: str, baseline: tuple[int, int] | None
+    ) -> bool:
+        """Poll the upstream graph until a dropped cognify has clearly finished.
+
+        Upstream keeps building after EM loses the connection. We watch the
+        dataset's node+edge total: once it has grown past the pre-cognify
+        baseline AND stops changing between two consecutive polls, the build has
+        settled and we treat the run as complete. Returns False if the reconcile
+        window elapses without a confirmed, settled growth.
+        """
+        base_total = (baseline[0] + baseline[1]) if baseline else 0
+        interval = max(2, settings.cognify_reconcile_poll_interval_s)
+        deadline = time.monotonic() + max(interval, settings.cognify_reconcile_timeout_s)
+        prev_total: int | None = None
+        while time.monotonic() < deadline:
+            await asyncio.sleep(interval)
+            counts = await self._graph_counts(dataset_name)
+            if counts is None:
+                continue
+            total = counts[0] + counts[1]
+            if total > base_total and prev_total is not None and total == prev_total:
+                logger.info(
+                    "reconcile: %s graph settled at %d nodes+edges (baseline %d) — "
+                    "treating dropped cognify as complete",
+                    dataset_name, total, base_total,
+                )
+                return True
+            prev_total = total
+        logger.warning(
+            "reconcile: %s not confirmed complete within %ds (baseline=%d, last=%s)",
+            dataset_name, settings.cognify_reconcile_timeout_s, base_total, prev_total,
+        )
+        return False
+
+    async def _maybe_reconcile_cognify(
+        self, dataset_name: str, exc: BackendError, baseline: tuple[int, int] | None
+    ) -> dict[str, Any] | None:
+        """Handle a cognify BackendError: reconcile on a transport drop.
+
+        Returns a synthetic success dict when upstream is confirmed to have
+        finished despite the dropped connection; returns ``None`` when the error
+        is not a reconcilable transport drop (caller should re-raise the
+        original); raises ``504`` when the reconcile window elapses unconfirmed.
+        """
+        if not settings.cognify_reconcile_enabled or not self._is_transport_drop(exc):
+            return None
+        logger.warning(
+            "cognify connection to upstream dropped for %s (%s) — upstream may still "
+            "be building; reconciling via graph stats instead of failing/retrying",
+            dataset_name, exc.detail,
+        )
+        if await self._await_cognify_completion(dataset_name, baseline):
+            return {"status": "ok", "dataset": dataset_name, "reconciled": True}
+        raise BackendError(
+            504,
+            f"cognify connection dropped and completion not confirmed within "
+            f"{settings.cognify_reconcile_timeout_s}s for {dataset_name}",
+        )
+
     async def cognify(self, dataset_name: str, *, incremental: bool = True) -> dict[str, Any]:
         body: dict[str, Any] = {settings.dataset_field: [dataset_name]}
         # Cognee processes only new/changed documents when incremental_loading is
         # on (its own default), skipping files already marked COMPLETED for this
         # dataset+pipeline. Sent explicitly so the flag is caller-controlled.
         body["incremental_loading"] = incremental
-        resp = await self._request(
-            "POST",
-            settings.upstream_cognify_path,
-            json_body=body,
-            timeout=None,
-        )
+        baseline = await self._graph_counts(dataset_name) if settings.cognify_reconcile_enabled else None
+        try:
+            resp = await self._request(
+                "POST",
+                settings.upstream_cognify_path,
+                json_body=body,
+                timeout=None,
+                allow_transport_retry=False,
+            )
+        except BackendError as exc:
+            reconciled = await self._maybe_reconcile_cognify(dataset_name, exc, baseline)
+            if reconciled is not None:
+                return reconciled
+            raise
         if resp.status_code >= 400:
             raise BackendError(resp.status_code, resp.text)
         try:
@@ -313,12 +436,20 @@ class CogneeBackend(MemoryBackend):
         if ontology is not None:
             body["ontology_b64"] = base64.b64encode(ontology[0]).decode("ascii")
             body["ontology_format"] = ontology[1]
-        resp = await self._request(
-            "POST",
-            settings.upstream_cognify_routed_path,
-            json_body=body,
-            timeout=None,
-        )
+        baseline = await self._graph_counts(dataset_name) if settings.cognify_reconcile_enabled else None
+        try:
+            resp = await self._request(
+                "POST",
+                settings.upstream_cognify_routed_path,
+                json_body=body,
+                timeout=None,
+                allow_transport_retry=False,
+            )
+        except BackendError as exc:
+            reconciled = await self._maybe_reconcile_cognify(dataset_name, exc, baseline)
+            if reconciled is not None:
+                return reconciled
+            raise
         if resp.status_code == 404:
             logger.info(
                 "upstream %s missing (404) — falling back to plain cognify for %s",
