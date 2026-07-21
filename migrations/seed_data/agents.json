@@ -2334,25 +2334,70 @@
           "display": true,
           "description": "Error message if deployment failed, null on success"
         },
+        "status": {
+          "type": "string",
+          "display": true,
+          "description": "Deployment status such as ACTIVE, FAILED"
+        },
         "app_url": {
           "type": "string",
           "display": true,
-          "description": "Live application URL after deployment, for example https://devops18-codegen-apps.riai-le.accenture.com/danish/fullstack-4a7fd9"
+          "description": "Live application URL after deployment"
+        },
+        "message": {
+          "type": "string",
+          "display": true,
+          "description": "Deployment summary for display to the user"
         },
         "success": {
           "type": "boolean",
           "display": true,
           "description": "Whether the deployment completed successfully"
         },
-        "build_id": {
+        "image_uri": {
           "type": "string",
           "display": true,
-          "description": "CI/CD pipeline run identifier for the deployment"
+          "description": "Container image URI if applicable"
         },
-        "deployed_url": {
+        "timestamp": {
           "type": "string",
           "display": true,
-          "description": "GitHub Actions run URL for the deployment pipeline, for example https://github.com/Accenture-NEU/312826_ci-cd/actions/runs/27422327755"
+          "description": "ISO-8601 timestamp of deployment completion"
+        },
+        "build_number": {
+          "type": "string",
+          "display": true,
+          "description": "Build identifier that was deployed"
+        },
+        "cluster_name": {
+          "type": "string",
+          "display": true,
+          "description": "Cluster name if applicable"
+        },
+        "health_check": {
+          "type": "string",
+          "display": true,
+          "description": "Post-deployment health check result"
+        },
+        "service_name": {
+          "type": "string",
+          "display": true,
+          "description": "Deployed service or application name"
+        },
+        "deployment_id": {
+          "type": "string",
+          "display": true,
+          "description": "Unique deployment identifier"
+        },
+        "cloud_provider": {
+          "type": "string",
+          "display": true,
+          "description": "Cloud provider used for deployment"
+        },
+        "task_definition": {
+          "type": "string",
+          "display": true,
+          "description": "Task definition ARN if ECS-based"
         }
       }
     },
@@ -3184,6 +3229,11 @@
           "type": "string",
           "required": false,
           "description": "GitHub personal access token pre-supplied by the canvas via PROJECT_CONTEXT (type=itsm). Treated as a secret; injected via journey metadata and never echoed in chat-visible text."
+        },
+        "incident_number": {
+          "type": "string",
+          "required": true,
+          "description": "ticket or incident number (e.g. INC0010001, JIRA-123, CASE00001)"
         }
       },
       "output_schema": {
