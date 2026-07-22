@@ -1,0 +1,498 @@
+# Multi-tenant enterprise AI agent orchestration and workflow execution (LLM chat completions, Temporal-backed journey execution, MCP/A2A tool integration) Documentation
+
+<!-- alpha8-narrative:overview -->
+## Overview
+
+The reinvention-ai-integration-hub is a multi-tenant enterprise platform that orchestrates AI agents and workflows at scale. Two FastAPI applications anchor the runtime: `src/reinvention_ai_integration_hub` handles chat completions, agent matching, and model routing through a LiteLLM proxy gateway, while `src/execution_service` runs durable journey execution on Temporal with per-tenant workers and human-in-the-loop approval gates. The architecture is a modular monolith — 117 of 120 modules sit in dependency layer zero — with isolated spike sandboxes (HUB-001 through HUB-006, SHARED-001/002) exploring Temporal durability, MCP journey servers, Kafka-backed manifest event streaming, and multi-region data residency enforcement.
+
+Authentication flows through Keycloak and OPA, tenant configuration lives in `tenantconfig`, and the `core.AgenticOrchestrator` invokes tools over MCP and A2A protocols with tenant-scoped allowlists and OAuth/JWT/API-key resolution. Journey manifests are compiled, validated, and published to Kafka for observability, and the execution service persists auth tokens and verbose responses in Redis and MinIO. Connector security adds threat validation, response filtering, and audit trails for SaaS integrations.
+
+The tables and dependency diagrams below map the 624 files, 66 routes, and 139 entities across the hub and execution service. Use them to trace how a chat completion becomes a Temporal workflow, or how an agent discovers and delegates to another agent via A2A protocol.
+<!-- /alpha8-narrative:overview -->
+_Source: `https://github.com/Accenture-NEU/312826_Integration-Hub` @ `d672c60d6f32`_
+
+**Purpose.** The reinvention-ai-integration-hub is a multi-tenant enterprise AI integration and workflow orchestration platform. Its runtime is composed of two FastAPI applications bootstrapped from `start_server.py` and `start_execution_service.py`: the top-level `src/reinvention_ai_integration_hub` hub (chat completions, agents, evaluation, models) and the `src/execution_service` (durable journey/plan execution on Temporal). The hub wires authentication (Keycloak/OPA via `auth`), an agentic core (`core.AgenticOrchestrator` with MCP/A2A tool invocation), plan/agent matching (`agent_matching` with hybrid and single-shot matchers plus A2A discovery), LiteLLM-backed model routing (`services/litellm_service`), tenant configuration (`tenantconfig`), and streaming helpers (`helpers/StreamResponseBuilder`). The execution service turns normalized plans into Temporal workflows (`JourneyStoreWorkflow`, `JourneyExecutionWorkflow`, `PlanningWorkflow`) with per-tenant workers, HITL gating, DAG-aware step orchestration, SSE streaming, and Redis/MinIO-backed auth-token and verbose-response storage. Surrounding the runtime is a rich set of isolated spikes (HUB-001..004, HUB-006, SHARED-001/002) exploring Temporal durability, an MCP journey server, a journey-manifest compiler, a Kafka manifest-event backbone, a security shim for SaaS connectors, and multi-region data residency. The dependency graph is almost entirely flat (117 of 120 modules sit in layer 0; only 9 edges total), with `config` acting as the most-depended-on node (fan-in 6, feeding the LiteLLM test harness, `spikes/HUB-006/shim`, and every SHARED-001 sub-package) and `tests` as the next hub (fan-in 3, reused by HUB-003, HUB-006, and SHARED-001). Kubernetes overlays, Alembic migrations with per-environment seed data, and Bruno/Postman collections round out the deployment and API-contract surface.
+
+**Architecture style.** modular monolith with isolated spike sandboxes
+
+**Primary domain.** Multi-tenant enterprise AI agent orchestration and workflow execution (LLM chat completions, Temporal-backed journey execution, MCP/A2A tool integration)
+
+## Key capabilities
+
+- Multi-tenant LLM chat completions with streaming and semantic caching via a LiteLLM proxy gateway
+- Durable journey/plan execution on Temporal with per-tenant workers, HITL approvals, and DAG-aware step orchestration
+- Agent registry and agent-to-workflow matching (hybrid and single-shot) with A2A protocol discovery and delegation
+- Agentic tool invocation over MCP and A2A with tenant-scoped allowlists and OAuth/JWT/API-key auth resolution
+- Journey manifest compilation, validation, and Kafka-based lifecycle event streaming for observability
+- Tenant configuration, Keycloak/OPA-backed auth, multi-region data residency enforcement, and connector security (threat validation, response filtering, audit)
+- Kubernetes deployment across sandbox/test/performance/production overlays with Alembic-driven schema migrations and per-environment seed data
+
+## Business capabilities
+
+### `access control / policy enforcement for multi-tenant connector governance`
+
+- **policy** — Implements the policy evaluation subsystem for the HUB-006 spike, providing an OPA-style (Open Policy Agent) policy engine that enforces deny-by-default access control for tenant connector invocations. It performs allowlist checks, restriction enforcement, and data residency validation, exposing its API via the package `__init__.py`. The module is currently isolated in the dependency graph, meaning it stands alone without importing from or being imported by other tracked modules.
+
+### `agent registry / configuration management for an execution service`
+
+- **repositories** — Provides data access for agent registry entities, abstracting persistence behind a repository that can operate against either a PostgreSQL database or a mock JSON file store. Supports CRUD and query operations for agent configurations, including lookups by ID, tenant, type, provider, and tags, plus lifecycle actions like activate/deactivate. Currently isolated in the module graph with no recorded fan-in or fan-out.
+
+### `agent workflow / journey execution orchestration (multi-agent plan execution with hitl and tool invocation)`
+
+- **executor** — Implements the Journey Executor subsystem responsible for turning normalized plans into orchestrated, streamable executions. It provides a three-layer pipeline — normalization (`PlanNormalizer`), preparation/resolution (agent + tool matching, auth resolution), and execution (`StepExecutor`, `ExecuteStepActivity`, `ExecutionOrchestrator`) — that runs steps against MCP tools, direct HTTP APIs, A2A agents, or LLM fallbacks. It manages Human-In-The-Loop (HITL) detection and approval flows, agent/marketplace authentication (OAuth2, JWT, API keys) with caching, caller token storage in Redis, verbose response storage in MinIO, presigned URL fetching, and formats step events as SSE for real-time streaming to clients. The module is isolated in the dependency graph, functioning as a self-contained execution engine within the execution_service.
+
+### `ai agent configuration / database seeding for uat environment`
+
+- **uat01** — Holds environment-specific seed data for the `uat01` deployment, providing a JSON fixture that defines a catalog of AI agents (e.g., Polymorphic Agent, Blueprint Architect, Value Analyst) along with their metadata, capabilities, runtime settings, and associated skills. This module is isolated in the dependency graph and is consumed externally by migration/seeding tooling rather than imported by other code modules.
+
+### `ai agent configuration seed data for a multi-agent orchestration platform`
+
+- **demo02** — Provides seed data for the 'demo02' environment, containing JSON-defined configurations for a suite of specialized AI agents (orchestrator, architect, analyst, coder, devops, data engineer, security, tester, UX designer, product manager, etc.). This module is consumed by the migration/seeding pipeline to populate agent definitions into the system's data store for the demo02 setup; it is a leaf data asset with no code dependencies.
+
+### `ai agent orchestration / workflow (journey builder) api testing`
+
+- **jounery builder service** — Provides a Bruno API testing collection for the Journey Builder service, containing HTTP request definitions for agent lifecycle management (register, get, list, update status, delete), workflow execution (streaming), chat completions (streaming and non-streaming), model listing, and health checks. Serves as a manual/scripted API testing harness for developers interacting with the Journey Builder service endpoints. This module is isolated with no code-level dependencies on other modules in the repository.
+
+### `ai agent orchestration and tool integration (mcp/a2a protocols) for a multi-tenant ai hub`
+
+- **core** — This module is the core orchestration layer of the Reinvention AI Integration Hub, responsible for coordinating agentic AI workflows across MCP (Model Context Protocol) and A2A (Agent-to-Agent) integrations. It implements an iterative decision loop (`AgenticOrchestrator`) that invokes LLMs with tool support, discovers and injects tools from MCP servers (`MCPConnector`), executes tool calls with tenant-scoped allowlists and retries (`MCPExecutor`), and gates sensitive operations behind user approval (`ToolCallHandler`). It also provides supporting infrastructure for planning workflows — plan schema/dependency validation (`PlanValidator`), lifecycle SSE event emission (`PlanningOrchestrator`), state transition management (`WorkflowStateMachine`) — plus remote agent invocation over JSON-RPC (`A2ACaller`) and dynamic loading of markdown-based prompt skills (`SkillsLoader`).
+
+### `ai agent orchestration and workflow-to-agent assignment`
+
+- **agent_matching** — Provides agent matching capabilities that assign the most suitable AI agents to workflow steps. It defines shared data models (`WorkflowStep`, `RankedAgent`, `StepAgentMatch`, `HybridAgentMatcherResult`) and offers two matcher strategies: a `HybridAgentMatcher` that combines LLM-based skill inference with Agent-to-Agent (A2A) capability matching per step, and a `SingleShotAgentMatcher` that performs skill inference and agent ranking for all workflow steps in a single LLM call, with validation against the agent registry and enforcement of inter-agent dependencies (e.g. Code Builder/Deployer co-dependencies).
+
+### `ai workflow orchestration / mcp (model context protocol) tool integration`
+
+- **executor** — Provides tool-matching logic that maps abstract workflow steps to concrete MCP tools during workflow execution. Exposes a hardcoded `MCPToolMatcher` for scripted market-research demo flows and a `DynamicMCPToolMatcher` that leverages LLM-based semantic matching to resolve steps against tools discovered at runtime. The package `__init__` uses lazy loading via module-level attribute access to defer imports until the matchers are actually used. Currently isolated in the module dependency graph (no fan-in/fan-out), suggesting it is either standalone or wired in at runtime rather than through static imports.
+
+### `ai/llm integration hub — http api layer for multi-tenant chat completions, agent management, and model orchestration`
+
+- **routers** — Defines the FastAPI HTTP routing layer for the reinvention_ai_integration_hub service, exposing endpoints for chat completions (streaming, non-streaming, journey reconnection, and cache invalidation), agent registry CRUD operations, evaluation result retrieval, tenant-scoped model listing, and health/root service metadata. Acts as the entry-point boundary that wires incoming HTTP requests to underlying services (journey builder, agent registry, evaluation, semantic cache) with tenant-based authentication via `auth` dependencies.
+
+### `ai/llm integration infrastructure — shared utilities for streaming responses, agent skill loading, event lifecycle tracking, and journey-building orchestration`
+
+- **helpers** — Provides a collection of cross-cutting helper utilities for the AI integration hub, including Claude Agent Skill loading with YAML front-matter parsing and hot-reload (`ClaudeSkillLoader`), standardized event lifecycle construction and mapping (`EventBuilder`, `EventMapper`), stateless journey/step context parsing from conversation history (`JourneyContextTracker`), consistent metadata dictionary generation (`MetadataBuilder`), SSE stream response construction and enrichment for LLM outputs (`StreamResponseBuilder`), and a CLI tool for populating marketplace info in the agent registry database (`MarketplaceInfoPopulator`). The package's `__init__` primarily re-exports `stream_response_builder` as its headline public surface, while the other helpers are imported directly by consumers.
+
+### `ai/llm integration platform — orchestration hub for ai model access, agent execution, and chat/evaluation workflows`
+
+- **reinvention_ai_integration_hub** — Top-level package for the AI Integration Hub, exposing a FastAPI application (`app.py`) that wires together middleware (CORS), authentication, static file serving, and routers for chat, evaluation, health, models, and agents. It owns application lifecycle concerns — running Alembic database migrations at startup, bootstrapping the execution service, initializing agent registry and Redis LLM caching, and registering global HTTP and unhandled exception handlers. The graph shows no inbound or outbound module dependencies, indicating this is an isolated top-level entry point that composes lower-level services (execution service, agent registry, Redis cache, tenant database) and router modules into the deployable web service.
+
+### `ai/llm prompt engineering for an integration hub covering agent selection, user journey synthesis, skill inference, and content summarization`
+
+- **prompts** — This module centralizes prompt templates and prompt-generation utilities for the Reinvention AI Integration Hub, organizing them by functional area: agent ranking, ask-mode intent classification, evaluation, journey synthesis, skill inference, and summarization. It acts as a namespace package exposing these submodules via its `__init__.py`, though most submodules are currently placeholders awaiting implementation. The module is isolated in the dependency graph (no fan-in or fan-out), suggesting it is either not yet wired into consumers or is intended to be imported ad-hoc by higher-level AI orchestration components.
+
+### `api gateway / connector governance and policy enforcement`
+
+- **gateway** — Provides a governed entry point for connector invocations, orchestrating the request lifecycle including residency and authorization policy checks, authentication shim integration, connector execution, response filtering, and audit logging. This module is isolated in the dependency graph and serves as the top-level gateway composition point within the HUB-006 spike.
+
+### `api testing / marketplace integration and secrets management`
+
+- **Marketplace API** — Provides a Postman collection for testing the Marketplace API, specifically a GraphQL query (`fetchSecretDetails`) that retrieves OAuth secret details from AWS Secrets Manager via MCP (Model Context Protocol). This module is isolated from the rest of the codebase and serves as a standalone API testing artifact for developers or QA to exercise marketplace secret-fetching endpoints.
+
+### `api testing / workflow execution service configuration`
+
+- **environments** — Provides Bruno environment configuration for local development of the Execution Service, defining variables like `BASE_URL`, `tenant_id`, `workflow_id`, `step_id`, `token`, and `journey_id` that are referenced by Bruno API request collections when targeting a local environment. This module is isolated with no inter-module dependencies in the graph.
+
+### `authorization / policy enforcement (development configuration)`
+
+- **opa** — Provides the Open Policy Agent (OPA) policy configuration for the SHARED-002 spike environment. Contains a permissive `policy.rego` that unconditionally sets `allow` to true, intended for local development where authorization enforcement is bypassed. This module is isolated in the dependency graph and is consumed at runtime by an OPA agent rather than through code imports.
+
+### `automated testing / qa for an ai integration hub (agent registry, chat completions, workflow orchestration, itsm integrations)`
+
+- **tests** — Provides the test suite and test utilities for the reinvention_ai_integration_hub project, covering unit and integration tests across services (agent registry, workflow matching, chat completions, caching, routing, intent classification), integrations (ServiceNow client, marketplace auth, manifest transformer, ITSM agent), infrastructure (Redis cache keying, caller token store, control team event emitter), and API endpoints. Also hosts a standalone FastAPI `agent_registry_app` and a server-launcher script used to exercise the registry service end-to-end. Consumed by spike modules (`spikes/HUB-003`, `spikes/HUB-006`, `spikes/SHARED-001`) which reuse fixtures, helpers, or app scaffolding defined here.
+
+### `backend application package scaffolding`
+
+- **Marks the backend `app` directory as a Python package for the HUB-001 spike** — Marks the backend `app` directory as a Python package for the HUB-001 spike. Currently an empty initializer with no exported symbols, package-level initialization logic, or dependency relationships to other modules in the graph.
+
+### `backend service configuration for an mcp/kafka-based integration hub (hub-001 spike)`
+
+- **core** — Provides core application configuration for the backend service by exposing a `Settings` class that reads environment variables to configure MCP server URLs (ART, GenWizard, SynOps), Kafka bootstrap servers, schema registry, and feature flags. Serves as the centralized configuration layer for the backend app, though currently isolated with no tracked intra-project consumers in the dependency graph.
+
+### `ci/cd infrastructure for integration hub deployment`
+
+- **workflows** — Defines GitHub Actions CI/CD workflow configuration for the Integration Hub application. The active workflow (`build-integration-hub.yml`) delegates to a reusable external Python build/publish workflow (`Accenture-NEU/312826_ci-cd/.github/workflows/py-build-publish.yml@dev`) to build Docker images, package Kubernetes manifests, and publish artifacts to AWS ECR and S3. An archived legacy workflow (`integrationhub.yml.old`) previously handled combined build-and-deploy to EKS but has been superseded. This module is isolated with no in-repo code dependencies.
+
+### `compliance/audit logging for a distributed integration hub`
+
+- **audit** — Provides a centralized audit logging service for the HUB-006 spike, capturing and categorizing events across multiple system boundaries (hub, gateway, policy, shim, connector, secrets, residency) to support regulatory compliance, distributed tracing, and evidence generation. This module is currently isolated with no intra-project dependencies or consumers in the graph.
+
+### `connector configuration / authentication and access-control management (hub-006 spike)`
+
+- **config** — Provides centralized configuration management for connectors, loading and exposing connector configurations, filtering rules, and JWKS data from JSON files. Acts as a single source of truth for authentication strategies, filtering rules, rate limits, and operational permissions. The module is currently isolated with no intra-project fan-in or fan-out, suggesting it is a self-contained spike component.
+
+### `data persistence / repository layer for an ai agent integration hub (multi-tenant agent registry, tenant configuration, and workflow orchestration state)`
+
+- **repositories** — Provides the data-access layer for the integration hub, implementing the repository pattern over domain entities (agent registry, tenant configuration, and workflows). It abstracts persistence concerns behind clean interfaces, supporting multiple backends: JSON-file mock mode and PostgreSQL for agents, pluggable adapters via a factory for tenant configs, and SQLAlchemy ORM for workflows. The `WorkflowRepository` protocol defines the contract for workflow storage, while concrete classes handle CRUD operations, filtering, and mapping between records and domain models.
+
+### `database migration tooling / devops`
+
+- **Provides standalone operational/maintenance scripts for the project** — Provides standalone operational/maintenance scripts for the project. Currently contains a single utility, `check_migration_state.py`, which validates that the database's current Alembic migration revision matches the latest head revision defined in the migration scripts, useful for deployment health checks and CI verification. The module is isolated in the dependency graph, indicating it is invoked directly (e.g., via CLI or CI) rather than imported by other application modules.
+
+### `database migrations / seed data for multi-tenant ai agent platform`
+
+- **sbeng30** — Provides seed data files for the sbeng30 migration environment, supplying initial database records for AI agent configurations (agent metadata, capabilities, runtime settings, and skills for agents like Blueprint Architect and Value Analyst) and tenant configurations (LLM cache options, MCP server endpoints, fallback agent behavior, agentic mode settings, and allowed AI models). This module is isolated with no code-level dependencies, consumed by migration tooling that loads the JSON into target environments.
+
+### `database migrations / tenant seed data for a multi-agent orchestration platform`
+
+- **demo01** — Provides static seed data for the 'demo01' tenant, specifically declaring initial agent records ('Polymorphic Agent' orchestrator and 'Blueprint Architect') with their capabilities, runtime settings, and API endpoint configurations. This module is isolated in the dependency graph, serving purely as bootstrap/fixture data consumed by an external migration or seeding process.
+
+### `database schema management / devops tooling`
+
+- **migrations** — Provides the Alembic database migration infrastructure for the project, including the migration environment configuration (`env.py`) that supports both offline SQL script generation and online direct-connection migration modes, a Mako template (`script.py.mako`) for scaffolding new revision scripts, and developer documentation (`README.md`) describing migration workflows, seed data management, and common Alembic commands. This module is a standalone operational/tooling component isolated from the runtime application graph, though its `env.py` pulls database configuration from `reinvention_ai_integration_hub.tenantconfig.database` to align migrations with the app's schema.
+
+### `database schema management and seed data provisioning for a multi-tenant llm integration hub (tenant configs, agent registry, semantic cache tuning)`
+
+- **versions** — Contains the Alembic migration revision scripts that define the database schema evolution for Integration Hub. The baseline migration (0001) creates the foundational `ih_tenant_configs` and `agent_registry` tables with indexes, while (0002) seeds initial tenant and agent data from JSON seed files with environment variable expansion. Subsequent revisions apply incremental changes: updating Redis URLs, semantic cache embedding/rerank/tuning configs (`llm_cache_config`), reverse-engineering and codebuilder/deployer agent input/output schemas and HTTP timeouts, toggling agent enablement, updating semantic rerank models, and pruning the `qwen` entry from `allowed_models`. Each script exposes the standard Alembic `upgrade`/`downgrade` pair plus revision metadata and is isolated from the rest of the codebase (no fan-in/out), executed only by the Alembic runner.
+
+### `database seed data / migrations for a multi-tenant ai agent platform (dev environment)`
+
+- **dev01** — Holds JSON seed data fixtures for the 'dev01' development environment, providing initial configuration records for AI agents (`agents.json`) and per-tenant settings (`tenant_configs.json`) such as LLM cache, MCP server endpoints, and allowed models. Consumed by migration tooling to bootstrap a dev database; the module is isolated in the import graph since it contains only static data files.
+
+### `deployment / infrastructure configuration for the integration-hub service`
+
+- **deploy** — Provides deployment configuration for the integration-hub service by declaring environment variable mappings backed by AWS SSM Parameter Store for production and supplying `localDefaults` for local development. This module is isolated in the dependency graph (no intra-repo fan-in or fan-out) and is consumed by deployment tooling rather than application code.
+
+### `developer tooling / contributor guidelines`
+
+- **Holds project-level coding instruction files (e** — Holds project-level coding instruction files (e.g., `coding.instructions.md`) that guide contributor and AI-assistant behavior, such as discouraging unsolicited documentation creation and requiring changes to be driven by explicit requirements. This module is isolated in the dependency graph and functions purely as human/AI-facing guidance rather than executable code.
+
+### `developer tooling / local environment orchestration`
+
+- **Provides cross-platform convenience scripts (`run_local** — Provides cross-platform convenience scripts (`run_local.ps1` for Windows PowerShell and `run_local.sh` for Unix shells) that bootstrap the SHARED-002 spike's local development environment by navigating to the project root and invoking `docker compose up --build` to build and start the containerized stack. The module is isolated in the dependency graph, serving purely as developer-facing tooling with no code-level consumers.
+- **SHARED-002** — Provides a self-contained local development environment spike (SHARED-002) that orchestrates the full application stack via Docker Compose. It stands up the Hub and Memory services alongside supporting infrastructure — PostgreSQL, Redis, Kafka, Temporal, Qdrant, OPA, and Keycloak — configuring networking, volumes, and inter-service dependencies so developers can run integrated workflows locally. This module is isolated in the dependency graph, functioning as tooling/scaffolding rather than production code consumed by other modules.
+
+### `devops / ai agent orchestration seed configuration`
+
+- **devops11** — Provides static seed data for the 'devops11' environment, defining a roster of AI agent configurations (orchestrator, architect, analyst, coder, devops, data engineer, security, tester, UX designer, product manager, and other specialized roles). This module is isolated in the dependency graph and serves as an initialization payload consumed by migration or bootstrap tooling to populate agent records.
+
+### `distributed agent-to-agent (a2a) protocol communication and agent discovery/matching`
+
+- **a2a** — Implements the Agent-to-Agent (A2A) protocol integration for the agent matching subsystem, providing three cooperating components: a `discovery_service` that exposes FastAPI endpoints for advertising and discovering agent cards from the registry, an `A2AClientAgent` that delegates tasks to remote agents based on requirements and tracks their lifecycle, and an `A2ASDKAdapter` that bridges the project's internal A2A protocol types with the official `a2a-sdk` types for interoperability. The module appears isolated in the current dependency graph but internally composes registry lookups, HTTP-based task delegation, and SDK type conversion into a unified agent-to-agent communication layer.
+
+### `durable workflow orchestration for ai journey/plan execution (agent step execution with human-in-the-loop approvals)`
+
+- **temporal** — Implements the Temporal-backed execution backend for the execution service, providing durable workflow orchestration of journey plans and planning lifecycles. It defines the `JourneyExecutionWorkflow` and `PlanningWorkflow` along with their supporting activities (`resolve_and_execute_step`, `finalize_journey_execution`), an executor-specific Temporal client (`ExecutorTemporalClient`) for starting/querying/signaling workflows, an SSE streaming bridge (`TemporalExecutionStreamHelper`), embedded per-tenant workers (`EmbeddedTemporalWorker`), and internal handlers for HITL gating (`HITLHandler`) and tool/step execution with DAG-aware dependency resolution, concurrency control, retry classification, and cascade-skip semantics (`ToolExecutionHandler`, `dag_utils`, `errors`). The package uses lazy loading in `__init__.py` to expose these components as a cohesive namespace while avoiding heavyweight imports during worker validation.
+
+### `enterprise ai assistant / llm prompt engineering for transformation journeys, itsm incident resolution, and mcp-based tool orchestration`
+
+- **skills** — Contains markdown-based skill/prompt specifications that configure the Integration Hub Journey Builder AI assistant's behavior across different operational modes. It defines system prompts, conversation rules, execution models, intent classification, and output formats (notably the `EXECUTION_PAYLOAD` JSON contract) for variants like ASK mode, ITSM engineering incident resolution, deterministic and non-deterministic journey builders, UMP (Reinvention AI) transformation guidance, and the SSE `agent_activity` streaming protocol. This module is isolated in the code graph — it holds prompt/documentation artifacts rather than importable code, and is consumed externally by the runtime that loads these skill definitions to drive LLM agents and MCP tool orchestration.
+
+### `enterprise ai integration and workflow orchestration platform (multi-tenant chat completions with temporal-backed execution)`
+
+- **.** — This is the repository root of the `reinvention-ai-integration-hub` project, an enterprise integration platform for AI workflows. It provides top-level project configuration (Python packaging via `pyproject.toml` and `requirements.txt`, Nx workspace via `project.json`, Alembic migrations via `alembic.ini`), containerization assets (`Dockerfile`, `docker-compose.yml`, `docker-compose-temporal-local.yml`, `entrypoint.sh`), environment templates (`.env.example`), API contract documentation (`openapi.yaml`, `README.md`), and runtime entry points (`start_server.py` for the main AI Integration Hub FastAPI app and `start_execution_service.py` for the execution service). The entry points bootstrap Uvicorn, verify Temporal backend reachability, configure CORS, and wire up startup/shutdown handlers for the underlying application packages.
+
+### `enterprise integration / api gateway (integration hub connecting salesforce, servicenow, zendesk with policy, auth, and pii controls)`
+
+- **HUB-006** — Provides a Docker-based deployment and testing harness for the HUB-006 Integration Hub spike. It packages the `hub.integration_hub` service via `Dockerfile` and orchestrates it alongside a test service through `docker-compose.yml`, with `.env.example`, `.dockerignore`, and `.gitignore` supporting configuration and hygiene. The `run_tests.py` script drives integration test suites for Salesforce, ServiceNow, and Zendesk connectors (composing the `tests` module) and emits audit reports, while `sequencediagram.md` and `shim.drawio` document the end-to-end request flow across the Integration Hub, Connector Gateway, OPA Policy Engine, Threat Validator, Auth Shim, Vault Service, and Response Filter.
+
+### `enterprise integration security / api gateway testing for saas connectors (salesforce, servicenow, zendesk)`
+
+- **tests** — Provides the unittest-based test suite for the HUB-006 spike, validating the security architecture across the Hub/Gateway/Shim layers. Covers token exchange isolation, OPA policy enforcement, PII/sensitive data filtering, audit trail logging, data residency enforcement, threat detection (SQL injection, XSS, path traversal, rate limiting), and connector-specific integrations for Salesforce (OAuth password), ServiceNow (API key), and Zendesk (OAuth 2.0 JWT Bearer). The module is isolated in the dependency graph, standalone verification for the spike.
+
+### `enterprise saas integration hub / third-party connector framework (crm, itsm, customer support)`
+
+- **connectors** — This module packages three mock enterprise SaaS connectors (Salesforce, ServiceNow, Zendesk) for the HUB-006 spike, providing a unified entry point for simulated third-party integrations. Each connector emulates its respective platform's API surface (CRM operations, ITSM incidents/change requests, support tickets/users) with hardcoded test data including PII, and enforces token-based authentication while emitting audit events for every operation. The module is isolated in the dependency graph, indicating it is a self-contained proof-of-concept scaffolding not yet wired into other components.
+
+### `event streaming / kafka infrastructure provisioning for a manifest-events pipeline`
+
+- **scripts** — Provides operational bootstrap shell scripts for the HUB-004 spike's Kafka infrastructure: `create_topics.sh` creates and lists the `skyhigh.manifest.events.v1` Kafka topic (via `docker exec` or local `kafka-topics`), and `register_schemas.sh` registers the Avro schema `manifest_event.avsc` under the subject `skyhigh.manifest.events.v1-value` in a Schema Registry via curl. This module is isolated in the dependency graph and functions as a standalone setup/tooling directory.
+
+### `event streaming / message publishing for a manifest-tracking domain (journey and step lifecycle events)`
+
+- **producer** — Provides a Kafka producer component for emitting manifest events (journey and step events) to a Kafka topic using Avro serialization with schema registry integration. It handles Avro schema loading, message key generation, payload normalization, and delivery callbacks. This module appears isolated in the dependency graph (no fan-in/fan-out captured), suggesting it is a standalone spike component that internally references a `kafka.config` module for configuration.
+
+### `event streaming / messaging infrastructure (kafka producer library)`
+
+- **event-library** — Packages and documents the `reinvention-ai-kafka` library, a reusable Kafka producer utility intended for other Reinvention AI modules to publish events to Kafka topics. This directory only contains packaging metadata (`pyproject.toml`) and usage documentation (`README.md`); the actual implementation is not included in the provided files. The module is currently isolated in the dependency graph, indicating no in-repo consumers or dependencies are tracked here.
+
+### `event-driven messaging / control tower manifest event pipeline`
+
+- **tests** — Provides integration tests for the HUB-004 Kafka spike, verifying that the manifest event producer and Control Tower consumer correctly publish, consume, preserve correlation IDs, and meet latency SLAs. This module is isolated in the dependency graph and exists purely as a test harness for the spike's Kafka components.
+
+### `event-driven messaging / kafka event publishing infrastructure`
+
+- **event_library** — Provides a Kafka-based event publishing library that emits structured, CloudEvents-compliant events enriched with tenant/user context extracted from JWTs and OpenTelemetry tracing metadata. It manages a singleton Kafka producer, derives topics from event types using configured prefixes, and exposes a simple `send_event` helper for callers to publish validated event context and payloads. This module is currently isolated in the dependency graph (no known internal consumers or providers).
+
+### `event-driven messaging / kafka infrastructure spike for manifest event streaming`
+
+- **HUB-004** — Isolated spike (HUB-004) exploring integration of a Kafka event backbone for manifest-based event streaming. Provides local infrastructure via Docker Compose (Kafka, Zookeeper, Schema Registry, Kafka UI), a centralized `KafkaConfig` for environment-driven settings, Python dependencies for Avro-serialized producers, and design documentation (`README.md`, `TOPIC_DESIGN.md`) covering topic layout, partitioning by manifest ID, correlation ID tracking, and migration away from plan-based topics. Not imported by other modules — serves as a prototyping and reference sandbox.
+
+### `event-driven messaging / observability testing`
+
+- **tests** — Provides the unit test suite for the `event_library` module, exercising the `send_event` functionality end-to-end. Tests cover event emission, envelope schema validation, JWT-based context enrichment, OpenTelemetry trace propagation, and `EventContext` sanitization. The module is isolated in the dependency graph (no fan-in or fan-out to other internal modules), consistent with a test-only package that imports `event_library` as its subject under test.
+
+### `event-driven orchestration / control tower manifest event consumption (kafka + avro messaging)`
+
+- **consumer** — Provides a standalone Kafka consumer for the Control Tower spike (HUB-004) that subscribes to manifest event topics, deserializes Avro-encoded messages via the Schema Registry, validates correlation IDs, and dispatches journey and step events from compiled manifests through configurable handlers. This module is isolated in the dependency graph (no internal fan-in or fan-out), indicating it operates as a self-contained spike/prototype for consuming manifest events.
+
+### `event-driven workflow / journey orchestration and tracking`
+
+- **schemas** — Defines Avro schema contracts for event records used in the HUB-004 spike, including journey-level events (`JourneyEvent`), step-level workflow events (`StepEvent`), and a unified `ManifestEvent` schema that combines both journey and step event data. These schemas establish the data structure and serialization format for correlated event tracking across a workflow/journey system. The module is isolated in the dependency graph, functioning as a standalone contract definition consumed externally (e.g., by producers/consumers or code generators).
+
+### `identity, authentication, and authorization (keycloak-based access control for an ai integration hub)`
+
+- **auth** — Provides the authentication and authorization layer for the integration hub, wrapping Keycloak-based JWT validation, token exchange, and policy decision checks. Exposes FastAPI dependencies and middleware (`AuthShimMiddleware`, `get_token_claims`) that enforce Bearer authentication on incoming requests, extract `TokenClaims`, resolve decision modes for chat/intent flows, and seed request-scoped context (trace IDs, event emitters) for downstream services. Also handles auxiliary token concerns such as Enterprise Memory token resolution and downstream service token exchange.
+
+### `infrastructure / deployment configuration for workflow orchestration`
+
+- **helm** — Provides Helm chart values configuration for deploying a Temporal workflow engine instance backed by Cassandra persistence, including UI setup and multi-tenant namespace configuration. This is an isolated infrastructure/deployment module scoped to the HUB-001 spike, intended to be consumed by Helm at deploy time rather than by other code modules.
+
+### `infrastructure / kubernetes deployment configuration for integration-hub production environment`
+
+- **production** — Provides the Kustomize production overlay for the integration-hub Kubernetes deployment, layering environment-specific patches over base manifests to configure production-grade replica counts (4 replicas), elevated CPU/memory resource limits, autoscaling bounds (4–10 replicas via HPA), and high-availability guarantees (PodDisruptionBudget with minAvailable of 2). This module is isolated in the dependency graph and consumed directly by Kustomize/kubectl tooling rather than other code modules.
+
+### `infrastructure/dependency management for a web services spike`
+
+- **services** — Declares Python runtime dependencies for the SHARED-002 spike's services component, pinning minimum versions of `fastapi`, `uvicorn`, `httpx`, and `pydantic`. This module currently contains only a requirements manifest and is isolated in the dependency graph, serving as environment/setup scaffolding rather than executable code.
+
+### `integration hub platform documentation (architecture, auth, agent marketplace, reverse engineering qa)`
+
+- **docs** — Houses human-readable architectural and operational documentation for the Integration Hub system. It contains a DrawIO diagram of the overall architecture, a comprehensive `architecture.md` describing workflows (request processing, tenant setup, intent classification, plan generation, journey store, agent dispatch, streaming), authentication/authorization details via `decision_api.md` (Decision API, OPA, Keycloak JWKS), marketplace agent OBO token exchange documentation, and a QA handover for the reverse engineering flow. This module is isolated in the dependency graph and serves purely as reference material for developers, architects, and QA rather than being imported by code.
+
+### `journey compilation and execution orchestration (rest api benchmark spike vs. mcp)`
+
+- **rest-api** — Implements a standalone FastAPI-based REST API server for the HUB-002 spike, exposing endpoints to compile journey definitions and run/monitor their asynchronous execution. It exists as a latency benchmark counterpart to an MCP server implementation, sharing components like `schemas` and `session_manager` with the MCP variant. The module is isolated in the dependency graph, indicating it's a self-contained spike/prototype rather than a component consumed by other modules.
+
+### `journey manifest compilation and validation testing (workflow/dsl compiler tooling)`
+
+- **tests** — Provides the test suite for the HUB-003 spike's journey manifest compiler, validating both positive cases (compiling and validating all example manifests) and negative cases (rejecting invalid manifests with duplicate step IDs, invalid references, missing fields, etc.). Also includes a CLI tool (`test_manifest.py`) for ad-hoc validation and compilation of manifests with text or JSON output. The module is isolated in the dependency graph and exercises the `compiler.validator` and `compiler.compiler` components.
+
+### `journey/workflow orchestration exposed via mcp tooling`
+
+- **mcp-server** — Implements a standalone MCP (Model Context Protocol) server that compiles, executes, and tracks journey scripts. The module exposes tools for validating journey definitions (`journey_compile`), running them with progress streaming (`journey_run`), and querying execution state (`journey_status`), with an in-memory `SessionManager` maintaining thread-safe lifecycle state for journeys and runs. Packaged as a Dockerized Python 3.12 service on port 8126, it is isolated with no intra-repo dependencies per the graph.
+
+### `journey/workflow request configuration fixtures for a multi-tenant system`
+
+- **configs** — Holds sample JSON configuration files used as fixtures for the SHARED-002 spike, illustrating the expected shape of a journey request (tenant identifier, action type, and payload). This module is isolated in the dependency graph and serves purely as static input data for local testing or demonstration.
+
+### `kubernetes deployment / devops configuration for the integration-hub service`
+
+- **k8s** — Provides the top-level Kustomize configuration for deploying the integration-hub application to Kubernetes. It aggregates resources from a `base` overlay and pins the container image (`reinvention-ai/integration-hub:latest`) used by the deployment. This module is isolated in the code dependency graph — it is consumed by Kubernetes tooling (kubectl/kustomize) rather than by other code modules.
+
+### `kubernetes deployment / infrastructure-as-code for the integration-hub api service`
+
+- **base** — Provides the base Kustomize overlay of Kubernetes manifests for deploying the integration-hub API service. It bundles all core resources — Namespace, Deployment, Service, Ingress, ConfigMap, Secret, ServiceAccount, HorizontalPodAutoscaler, and PodDisruptionBudget — under a single `kustomization.yaml` so environment-specific overlays can consume this base to install the integration-hub into a Kubernetes cluster with autoscaling, high-availability, ingress routing, and Prometheus scraping preconfigured. The module is isolated in the dependency graph (no code fan-in/out); it is consumed at deploy time by Kustomize/kubectl rather than by other source modules.
+
+### `kubernetes deployment / infrastructure-as-code for the test environment`
+
+- **test** — Provides the Kustomize overlay for the test/development environment of the integration-hub service, composing the base Kubernetes manifests with environment-specific patches for the Deployment (replica count and resource limits) and the HorizontalPodAutoscaler (scaling parameters). This module is a leaf in the module graph — it is not imported by other code modules and consumes only the shared Kustomize base.
+
+### `kubernetes deployment configuration / performance tuning overlay`
+
+- **performance** — Provides Kustomize overlay patches for the `integration-hub` Kubernetes deployment tuned for performance testing or production-like workloads. It scales the deployment to 3 replicas with elevated resource limits (2 CPU, 4Gi memory) and configures a HorizontalPodAutoscaler with a 3–10 replica range driven by CPU/memory utilization targets. This overlay is isolated in the dependency graph and is consumed directly by Kustomize tooling rather than by other code modules.
+
+### `kubernetes deployment configuration / sandbox environment infrastructure`
+
+- **sandbox** — Provides Kustomize overlay patches that customize the integration-hub Kubernetes manifests for the sandbox environment, tuning the Deployment to a single replica with reduced resource limits and constraining the HorizontalPodAutoscaler to a 1–3 replica range with tailored CPU and memory utilization targets appropriate for non-production sandbox testing.
+
+### `litellm service test result artifacts (performance, tenant access control, and throttling validation)`
+
+- **output** — Stores JSON test output artifacts produced by the LiteLLM service test suite, capturing historical results from benchmark and validation runs — including SDK-vs-proxy performance comparisons, multi-model summarization metrics, tenant-based access restriction validations, and rate limiting/throttling tests. This module is isolated in the dependency graph, serving purely as a persisted results directory for post-hoc inspection and regression tracking rather than exposing any code API.
+
+### `llm inference / ai model integration`
+
+- **client** — Provides a unified client facade for LiteLLM model inference within the integration hub, exposing a single entry point that can route requests through either an SDK-based or proxy-based connector. Supports completion, streaming, model discovery, and runtime connector switching. Currently isolated in the dependency graph (no intra-project fan-in or fan-out), so it operates as a standalone client module intended to be consumed by higher-level services.
+
+### `llm proxy / multi-provider ai model gateway infrastructure`
+
+- **server** — This module packages the runtime for a local LiteLLM proxy server used by the integration hub. It bundles a `config.yaml` describing the `model_list` of supported providers (OpenAI, Anthropic, AWS Bedrock, Google, Groq, Cohere, Azure, Mistral, Meta, Perplexity, Together AI) and a `start_server.py` script that ensures dependencies are installed, loads environment variables from a `.env` file, and launches the LiteLLM proxy with CLI-configurable parameters. It is currently isolated in the dependency graph (no fan-in/fan-out), functioning as a standalone entrypoint for spinning up the proxy independently of the rest of the hub.
+
+### `llm service integration testing and benchmarking (multi-tenant ai gateway qa)`
+
+- **test** — Provides a test/benchmark suite for the LiteLLM service, exercising the `LiteLLMClient` through both SDK and Proxy connectors. It contains scripts that compare SDK-vs-Proxy performance, validate multi-model routing via the proxy, verify per-tenant access restrictions, stress-test rate limiting/throttling, and drive transcript summarization workflows. Tests load configuration via `dotenv` and the shared `config` module (its sole graph collaborator) and emit JSON reports capturing metrics, tenant access matrices, and summary outputs.
+
+### `llm/ai integration infrastructure`
+
+- **connectors** — Provides connector implementations for the LiteLLM service, offering two integration modes: direct SDK-based inference via `SDKConnector` (using the `litellm` library with per-provider API key configuration) and remote LiteLLM Proxy Server communication via `ProxyConnector` (using HTTP requests). Both connectors expose chat completion (standard and streaming), model listing, and health/availability operations, giving the parent litellm_service a pluggable choice between local SDK calls and proxy-mediated calls. This module is currently isolated in the dependency graph, so it is a self-contained connector layer awaiting consumers.
+
+### `mcp (model context protocol) server integration testing for journey orchestration`
+
+- **tests** — Provides an isolated integration test suite for the HUB-002 spike's FastMCP server, exercising journey workflows (compile/run/status), session management (persistence, concurrency, isolation), server connectivity health checks, and comparative latency benchmarking between MCP and REST API implementations. Tests connect to a running MCP server via the fastmcp client, load journey manifests from disk, and report timing statistics including percentiles and overhead calculations.
+
+### `mcp-based journey orchestration / workflow execution client`
+
+- **mcp-client** — Provides a standalone MCP (Model Context Protocol) client for loading, compiling, and executing journey manifests with real-time progress streaming. The module reads journey definitions from JSON files, invokes MCP server tools via `fastmcp`, and streams execution updates back to the caller. Packaged as a Dockerized Python 3.12 application, it operates as an isolated spike/prototype (HUB-002) with no in-repo module dependencies, intended to be run against an external MCP server.
+
+### `microservice orchestration / journey request routing`
+
+- **hub** — Provides a containerized FastAPI-based Hub service that acts as an orchestration layer, receiving journey requests from clients and forwarding them via HTTP to a downstream memory service for persistence. Runs as an isolated microservice (per the graph, no in-repo module dependencies) exposing a REST endpoint on port 8000, deployable via the included Dockerfile with uvicorn hot-reload.
+
+### `model context protocol (mcp) server prototyping / infrastructure spike`
+
+- **HUB-002** — Contains the HUB-002 spike: a proof-of-concept for a Minimal Journey MCP (Model Context Protocol) Server, packaged with Docker. Provides container build exclusion rules (`.dockerignore`), a `docker-compose.yml` orchestrating MCP server and client services with health checks, port mappings, and volume mounts, and a README documenting validation results, setup, configuration, testing, deployment, and API reference. This module is isolated in the dependency graph and serves as a standalone exploratory spike rather than a production dependency.
+
+### `multi-region data residency and geographic compliance for user data storage`
+
+- **SHARED-001** — This module is a spike prototype (SHARED-001) investigating the Multi-Region Data Residency Pattern, exploring how to architect user data storage across specific geographic regions to satisfy regulatory requirements. It provides project scaffolding including dependency declarations (`requirements.txt`), environment/configuration loading (`config.py`), and a test orchestration entry point (`run_all_tests.py`) that executes region routing, data residency, global metadata, and end-to-end test suites from the `tests` module.
+
+### `multi-region multi-tenant request routing / infrastructure`
+
+- **router** — Provides tenant-to-region routing logic for a multi-region tenant management system, mapping tenant IDs to their corresponding AWS regions and validating routing configurations. It composes tenant/region configuration data from the `config` module to expose lookup and validation helpers used to route requests across regions.
+
+### `multi-region tenant data management with data residency / sovereignty enforcement`
+
+- **api** — Exposes the FastAPI HTTP layer for a multi-region tenant data platform, wiring together region routing, region-specific data stores, residency/enforcement checks, and global metadata lookups into REST endpoints. It composes services from sibling modules (`router.region_router`, `regions.region_factory`, `enforcement.region_enforcement`, `metadata.global_metadata`) and reads runtime settings from the shared `config` module (its sole graph-confirmed dependency) to serve tenant data routing, metadata retrieval, per-region tenant listings, and cross-region access-control tests.
+
+### `multi-region tenant data residency and routing (compliance/infrastructure)`
+
+- **tests** — Provides the test suite for the SHARED-001 spike, validating region-based tenant routing, data residency enforcement, global metadata access, and full end-to-end integration flows. This module is isolated in the dependency graph and exercises the spike's internal components (`router.region_router`, `regions.region_factory`, `enforcement.region_enforcement`, `metadata.global_metadata`) via standalone test scripts.
+
+### `multi-tenant / multi-region metadata management`
+
+- **metadata** — Provides a global metadata store package for managing tenant configurations across regions. It initializes tenant metadata from configuration data (sourced from the `config` module) and exposes operations for tenant existence checks, region lookups, and configuration updates.
+
+### `multi-tenant agent registry / database infrastructure`
+
+- **db_configration** — Provides database bootstrap and schema definition for a multi-tenant agent orchestration system. Contains the SQL schema defining `ih_tenant_configs` (tenant-specific configuration including caching and workflow settings) and `agent_registry` (agent information with A2A protocol support) tables along with performance indexes, plus a Python setup script that loads environment configuration, creates the PostgreSQL database if missing, applies the schema, and optionally seeds sample data. Operates as an isolated administrative/DevOps module with no runtime dependencies on other modules in the codebase; typically invoked as a standalone CLI utility during deployment or local development setup.
+
+### `multi-tenant data residency / regional data partitioning`
+
+- **regions** — Provides region-specific mock data stores for a multi-tenant system, with per-region implementations for EU (eu-west-1), US (us-east-1), and AP (ap-south-1) that support storing, retrieving, checking, and listing tenant data. A factory function maps region identifiers to the appropriate store instance, enabling region-based tenant data isolation. This module is isolated in the dependency graph and appears to be a self-contained spike/prototype.
+
+### `multi-tenant data residency and regional access compliance`
+
+- **enforcement** — Provides region-based access control enforcement for a multi-tenant system, validating that tenants are only accessed from their assigned regions and blocking unauthorized cross-region access attempts. Consumes region configuration via the `config` module and integrates with `router.region_router` to perform tenant-region validation checks.
+
+### `multi-tenant llm proxy / ai integration gateway infrastructure`
+
+- **litellm_service** — Packages and deploys a self-contained LiteLLM proxy server as a multi-tenant LLM gateway. Provides Docker-based orchestration (Postgres + LiteLLM proxy + MCP sync sidecar) via `docker-compose.yml` and `Dockerfile.sync`, exposes a Python `Config` class for SDK/Proxy connector settings driven by environment variables, and includes operational tooling such as `healthcheck.py` for liveness probing and `sync_config_to_db.py` (via `entrypoint-sync.sh`) to reconcile MCP server definitions from YAML into the LiteLLM database. This module is isolated in the dependency graph — it functions as a standalone deployable service rather than an imported Python package.
+
+### `multi-tenant memory/state storage for agent or action-based systems (spike prototype)`
+
+- **memory** — Provides a standalone in-memory storage microservice built with FastAPI, exposing a REST endpoint that accepts tenant-scoped action payloads and persists them in a process-local dictionary keyed by tenant ID and action name. Packaged as a Docker container running uvicorn on port 8081. The graph indicates this module is isolated with no intra-repo dependencies or consumers, suggesting it functions as a self-contained spike/prototype service likely invoked over HTTP by external clients.
+
+### `multi-tenant saas configuration management / tenant onboarding for an ai integration platform`
+
+- **tenantconfig** — Provides tenant configuration persistence for the integration hub, defining an abstract `DatabaseAdapter` interface and concrete implementations for AWS RDS PostgreSQL (production) and JSON-file-backed storage (testing/development). Manages SQLAlchemy ORM models (`TenantConfigTable`, `AgentRegistryTable`), session lifecycle, and exposes a factory that selects the appropriate adapter based on environment configuration. Handles CRUD operations for tenant configs and agent registry entries with JSON serialization and backwards compatibility handling.
+
+### `multi-tenant workflow orchestration infrastructure (temporal workers on kubernetes)`
+
+- **k8s** — Provides Kubernetes Deployment manifests for the HUB-001 spike's Temporal worker fleet, defining per-tenant worker deployments (`temporal-worker-acme`, `temporal-worker-contoso`, `temporal-worker-default`) with tenant-scoped namespaces, environment configuration for Temporal server connectivity, PostgreSQL access, and MCP service endpoints (fetch, time, filesystem). This is an isolated infrastructure/deployment module with no code-level fan-in or fan-out; it declaratively wires runtime workers running `app.services.temporal_worker` to their supporting services in each tenant environment.
+
+### `observability and event-driven integration infrastructure for ai orchestration workflows`
+
+- **utils** — Provides shared utility functionality for the Integration Hub, primarily focused on two cross-cutting concerns: (1) emitting Control Team lifecycle events (stream, journey, and step execution start/complete/fail/retry) to Kafka via the `event_library`, with JWT token caching, trace ID propagation through `contextvars`, and standardized envelope/payload construction; and (2) validating and sanitizing HTTP headers such as trace IDs, transaction IDs, and product caller identifiers. Also includes reference documentation (`CT_Events_README.md`) describing the Control Team event bridge schemas. The module is currently isolated in the dependency graph but is designed as reusable infrastructure for HTTP handlers and service layers within the hub.
+
+### `plan/workflow templating for a data processing pipeline hub`
+
+- **templates** — Provides pre-configured plan template factories that generate standard plan structures conforming to the application's plan schema. Currently offers a data processing template with sequential steps (initialize, load, transform, validate, save). This module is isolated in the dependency graph — it has no internal collaborators and is not yet consumed by other backend modules within the analyzed scope.
+
+### `platform configuration and seed data for a multi-tenant ai agent orchestration/integration hub`
+
+- **config** — Central repository of static JSON configuration and documentation used to bootstrap and tune the Integration Hub platform. Holds sample seed data for tenants (`sample_tenant_configs.json`) and agents (`sample_agents.json`), a marketplace agent exemplar (`example_marketplace_agents.json`), the context-builder retrieval settings (`context_builder_config.json`), and per-model parameter compatibility rules for LiteLLM routing (`model_config.json`). It is consumed by downstream services and spikes — notably the `litellm_service` tests and the SHARED-001/HUB-006 spike modules (api, enforcement, metadata, router, shim) — which load these files to drive tenant setup, model routing decisions, and agent metadata catalogs.
+
+### `request/header validation and observability (tracing) support for an execution service api`
+
+- **utils** — Provides shared utility helpers for the execution service, primarily header validation for HTTP requests. It exposes validators for tracing and transaction identifiers (UUIDs and alphanumeric patterns) and a FastAPI dependency for validating optional request headers such as trace-id, transaction-id, and product-caller. The package's `__init__.py` also acts as an API version marker for v1 endpoints. The module is currently isolated in the dependency graph with no direct fan-in or fan-out.
+
+### `schema validation and compilation proof-of-concept (hub configuration/data schema spike)`
+
+- **HUB-003** — Contains the HUB-003 spike: a proof-of-concept implementation with a top-level test runner (`run_tests.py`) that orchestrates validation, compilation, and negative-case test suites from the `tests` submodule. Provides project documentation (README), dependency declarations (`jsonschema`, `pydantic`), and Git ignore rules for the spike environment.
+
+### `security / authentication and threat mitigation gateway for connector integrations`
+
+- **shim** — Provides an authentication shim layer that sits between connectors and external services, mediating requests through pluggable auth strategies (OAuth password, API key, OAuth JWT), filtering sensitive data from responses via configurable rules, and validating incoming requests for security threats (SQL injection, XSS, path traversal, rate limiting, payload size, anomalies) before they reach downstream systems. It emits audit events at security boundaries and consumes configuration from the `config` module.
+
+### `spike/experimental compilation artifacts (hub-003 investigation)`
+
+- **compiled_outputs** — Stores compiled JSON output artifacts for the HUB-003 spike, including placeholder files for branching (`branching_compiled.json`), general compilation (`compiled.json`), and Human-in-the-Loop results (`compiled_hitl.json`). This module is isolated in the dependency graph and serves purely as a data/artifact directory rather than executable code, holding the outputs of a compilation process explored in the spike.
+
+### `temporal workflow orchestration spike / multi-tenant durability validation`
+
+- **HUB-001** — This module is an isolated spike/proof-of-concept (HUB-001) that validates Temporal workflow engine capabilities, specifically durability across pod restarts and multi-tenant isolation. It provides a self-contained development environment via Docker Compose (Temporal server, PostgreSQL, web UI, tenant workers), namespace registration tooling for Kubernetes deployments, documentation (README, IMPLEMENTATION_VERIFICATION), and integration guidance for running multi-tenant workflows and journey workers alongside Kafka. Since the graph shows no fan-in or fan-out, this is an experimental sandbox not consumed by other modules in the codebase.
+
+### `test fixtures for llm-based transcript/conversation processing`
+
+- **data** — Provides static test fixture data (sample transcripts) for the litellm_service test suite. Contains a Q1 planning meeting transcript (`sample_transcript.txt`) and an ABC Bank customer service PIN-change conversation (`testdata1.txt`) used to exercise transcript processing, summarization, and other NLP operations against realistic conversational inputs. This module is isolated in the dependency graph and has no code-level collaborators.
+
+### `test fixtures for workflow/journey automation and agent-matching systems`
+
+- **data** — Holds static JSON test fixtures used by the test suite to simulate workflows, journeys, and API payloads across diverse domains (mainframe migration, collect-to-cash, proposal development, medical device development, agent matching). These fixtures provide realistic multi-phase, multi-step workflow data — including agent assignments, model specifications, and skill mappings — for exercising journey creation, prompt building, workflow processing, and agent-matching logic. The module is isolated in the dependency graph (no imports in or out), serving purely as test data consumed at runtime by test files via file I/O.
+
+### `uncategorised`
+
+- **(no responsibility returned)** — (no responsibility returned)
+- **models** — Defines the canonical Pydantic data models and enumerations for the AI integration hub, covering tenant configuration, chat completions, agent registry entries (including A2A Protocol agent cards, tasks, and discovery), context building for enterprise memory retrieval, evaluation results, workflow planning/execution, and workflow execution requests. Acts as the shared schema layer that other modules import for request/response validation, ORM interop, and inter-service serialization. Marked isolated in the graph, indicating it's a leaf schema package with no internal dependencies on other project modules.
+- **subskills** — Defines the catalog of domain-specific subskills that are dynamically composed on top of the base `ask_mode.md` skill by a classifier-driven loader. Each markdown file specifies a self-contained subskill (research, analysis, writing, reading/parsing, planning, compliance, communication, transformation, etc.) with its purpose, inputs/outputs, and cross-references to sibling subskills it may delegate to. The module also contains the loader's supporting artifacts: `_classifier_prompt.md` (LLM prompt template for intent-to-subskill classification) and `_config.json` (confidence thresholds, fast-path triggers, composition rules, and per-base-skill allow lists). The `README.md` documents the overall architecture — how a `SubskillClassifier` picks a subskill and appends its body to the composed system prompt.
+
+### `workflow execution context retrieval for ai integration / workflow ask mode`
+
+- **workflow_context_source** — Defines a pluggable abstraction for fetching workflow execution context used in Workflow Ask Mode. It exposes an abstract `WorkflowContextSource` base class with a `get_workflow_context` contract, a registry-backed factory `get_workflow_context_source` that resolves source types to concrete implementations, and a `TemporalWorkflowContextSource` implementation that pulls context from a Temporal-backed execution service. The module currently supports the 'temporal' source type but is structured to allow additional workflow backends to be registered.
+
+### `workflow execution orchestration for user/agent journeys (temporal-based durable execution)`
+
+- **core** — Provides the core orchestration layer for the execution service, built on Temporal. It defines the durable `JourneyStoreWorkflow` that persists a journey's lifecycle (creation, planning, execution, completion), an `ExecutionServiceTemporalClient` that coordinates between journey-store workflows and per-tenant execution workflows (handling plan approval, execution start/pause/resume, and step-result syncing), and an `ExecutionServiceWorker` that runs Temporal workers across the journey-store queue and per-tenant execution queues. It also includes finalization utilities that tally step outcomes (success/failed/skipped) and determine terminal workflow status. The module is marked isolated in the graph, indicating it acts as a self-contained core exposed via lazy-loaded `__init__` symbols to keep imports Temporal-sandbox friendly.
+
+### `workflow integration and orchestration`
+
+- **hub** — Provides the `IntegrationHub` orchestration layer that manages workflow runs, executes connector steps via a gateway, and coordinates with audit services to record operations. The package's `__init__.py` re-exports the integration_hub submodule to expose the API at the package level. Currently isolated in the dependency graph (no fan-in or fan-out modules tracked), suggesting a standalone spike implementation.
+
+### `workflow orchestration / journey execution runtime (agentic workflow engine spike)`
+
+- **temporal_executor** — Provides a Temporal-based execution engine for compiled journey manifests, converting them into runnable Temporal workflows. It exposes a `JourneyWorkflow` that orchestrates step execution — including task/tool invocation, human-in-the-loop approvals, branching, and looping — backed by activities like `execute_tool_activity`, `wait_for_human_approval_activity`, and `handle_step_error_activity`. A `JourneyExecutor` client plus a CLI (`run_executor.py`) handle worker startup, workflow submission, and lifecycle management, with configuration loaded via `TemporalConfig` from environment variables. This module is an isolated spike (HUB-003) with no fan-in or fan-out in the graph; it stands alone as a proof-of-concept for executing journey manifests on Temporal.
+
+### `workflow orchestration / journey execution runtime (hub-001 spike)`
+
+- **backend** — Provides the backend runtime scaffolding for executing Temporal-based journey workflows integrated with Kafka. Contains the Docker build definition for a Python 3.12 worker image (installing `temporalio` and `confluent-kafka[avro]`), a CLI entrypoint (`run_journey.py`) that loads a compiled journey JSON and starts a `JourneyWorkflow` on the Temporal server, and a diagnostic utility (`check_workflows.py`) for listing and inspecting open workflow executions. This module is isolated in the dependency graph and serves as the operational/deployment layer for kicking off and monitoring journey workflows defined elsewhere in the application.
+
+### `workflow orchestration / journey manifest configuration`
+
+- **manifests** — Provides example journey manifest configurations (JSON) demonstrating four workflow orchestration patterns: linear sequential pipelines, branching based on conditions, human-in-the-loop approvals, and looping/retry logic. These manifests serve as reference specifications or fixtures for the HUB-003 spike, illustrating how workflows can be declaratively described. The module is isolated in the dependency graph, indicating it is standalone example/reference data rather than imported by other modules.
+
+### `workflow orchestration and journey/plan execution platform (temporal-based automation hub)`
+
+- **services** — Provides the service layer for the HUB-001 backend, primarily orchestrating Temporal-based workflow execution for two distinct flows: dynamic plan execution (`PlanExecutionWorkflow` with `StepExecutionActivity` and legacy ART/GenWizard/SynOps activities) and multi-step journey execution (`JourneyWorkflow` with tool execution, human approval, and error-handling activities). It also exposes clients (`TemporalWorkflowClient`) and workers (`TemporalWorker`, `run_journey_worker`) for connecting to Temporal, mock MCP clients for external service simulation, and a Kafka-backed manifest event emitter (wrapped as a Temporal activity) for lifecycle observability. This module appears isolated in the dependency graph, suggesting it is either a self-contained spike or consumed via runtime entry points not captured by static imports.
+
+### `workflow orchestration infrastructure (temporal-based durable execution)`
+
+- **temporal_service** — Provides the foundational Temporal workflow service infrastructure for the integration hub, wrapping the Temporal SDK client with connection lifecycle management and exposing global singleton setters for sharing the Temporal client and worker across the application. Includes Docker Compose configuration for running Temporal Server, UI, and PostgreSQL backend, along with environment variable templates for configuring connection, task queues, concurrency, retries, and SSE polling. This module appears isolated in the dependency graph, functioning as a standalone service scaffold intended to be consumed by workflow-specific modules (such as `services.temporal_planning.worker` referenced internally).
+
+### `workflow orchestration testing (temporal-based multi-tenant plan execution spike)`
+
+- **tests** — Provides integration/spike tests for the HUB-001 Temporal-based workflow system, validating end-to-end plan execution, pod failure recovery via Docker container manipulation, and multi-tenant isolation across separate task queues. This module is isolated in the dependency graph (no fan-in/out) and serves as a standalone validation harness for the spike's Temporal client and workflow services.
+
+### `workflow/journey execution api contracts`
+
+- **models** — Defines the Pydantic request and response schemas for the execution service's REST API, providing typed data contracts for operations such as creating, updating, executing, and canceling journeys, sending input signals, retrieving journey state and payloads, and updating step outputs. This module is isolated in the dependency graph, serving as a standalone schema layer likely imported by API route handlers.
+
+### `workflow/journey execution orchestration (temporal-backed execution service)`
+
+- **Bootstraps and exposes the execution service as a runnable application module** — Bootstraps and exposes the execution service as a runnable application module. It initializes the Temporal SDK client and worker, wires the journey store, aggregates all FastAPI routers (context, execute, health, input, journeys, planning, steps, stream), and manages the service's startup/shutdown lifecycle. Acts as the composition root that ties together core Temporal infrastructure, service-layer stores, and HTTP routing for downstream consumers to mount.
+
+### `workflow/journey execution orchestration (temporal-based)`
+
+- **services** — Provides the service layer for journey lifecycle management within the execution service, exposing a facade (`JourneyStoreService`) over the underlying Temporal client to create, update, retrieve, cancel, and rerun journeys, and to query execution state, step results, and plan steps.
+
+### `workflow/journey execution orchestration api layer`
+
+- **routers** — Defines the FastAPI HTTP routing layer for the execution service, exposing endpoints for journey lifecycle management (create/get/update/cancel), execution with SSE streaming, input signaling (resume/pause/approval/HITL), planning phase transitions, step result retrieval/updates, workflow context aggregation for Ask Mode Q&A, and service health checks. Routers validate incoming requests, enforce authentication, and delegate to journey store services, Temporal execution clients, and event formatters, while formatting outbound events as Server-Sent Events for real-time client consumption.
+
+### `workflow/journey orchestration and execution testing`
+
+- **Execution Service** — Provides a Bruno API client collection for manually testing and documenting the Execution Service's HTTP endpoints. It covers the full journey lifecycle: creating, updating, and canceling journeys; executing full journeys, single phases, or single steps with Server-Sent Events (SSE) streaming; retrieving journey payloads, state, and step results; approving human-in-the-loop plans; sending resume/pause input signals; streaming live journey events; and checking service health. As an isolated collection with no code-level fan-in or fan-out, it serves as developer tooling and executable API documentation for the Execution Service.
+
+### `workflow/journey orchestration schema validation`
+
+- **schemas** — Provides JSON Schema definitions for journey manifests in the HUB-003 spike, establishing a base schema (`journey.base.schema.json`) that defines core journey structure (id, name, version, steps with type/config validation) and four specialized variants that extend it: linear (sequential task-only flows), branching (entry-point required, no loops), looping (supports iterative loop configurations), and HITL (human-in-the-loop steps requiring role and approvalType). This module is isolated with no code-level dependencies, serving as a self-contained schema contract library for validating different journey topology types.
+
+### `workflow/journey orchestration — manifest compilation and validation pipeline`
+
+- **This module implements a journey manifest compiler for the HUB-003 spike** — This module implements a journey manifest compiler for the HUB-003 spike. It loads JSON journey manifest files, validates them against JSON schemas, performs semantic checks (unique step IDs, reference integrity, entry-point identification, loop and human-approval constraints, reachability), and compiles them into a normalized `CompiledJourney` graph with explicit edges. It exposes both a programmatic API and a CLI entry point for end-to-end compilation and error reporting. The module is currently isolated with no in-graph consumers.
+
+### `workflow/journey processing test fixtures`
+
+- **inputs** — Provides sample JSON fixture files used as test inputs for a journey/workflow processing spike (HUB-002). Contains an `example_journey_correct.json` defining a successful five-step data pipeline (initialize, load, transform, validate, save) and `example_journey_with_error.json` defining a three-step journey with an intentionally failing step for error-handling validation. This module is isolated with no code dependencies and serves purely as static test data.
+
+### `workflow/plan orchestration with event-driven tracing`
+
+- **schemas** — Defines the Pydantic data models used across the application for validation and serialization. It provides two schema families: `plan_schema` for hierarchical plan structures (steps, metadata, plans) and `events` for workflow event tracking with distributed-tracing correlation IDs. The package `__init__` re-exports these to offer a unified schema import surface. The graph block reports this module as isolated, so no other analyzed modules currently import from it within the captured graph.
+
+## Where to next
+
+- [API reference](../reference/index.md) — every HTTP endpoint with parameters, request/response schema, and a generated OpenAPI 3.1 spec.
+- [Data model](../reference/data-model.md) — entities, relations, and a global ER diagram. Each entity links back to the routes that consume it.
+- [Workflows](../workflows/index.md) — per-route Mermaid sequence diagrams with participant attribution and step-by-step call-edge audits.
+- [Architecture diagram](architecture-diagram.md) — the system Mermaid and a module breakdown.
+- [Codebase Guide](../guide/index.md) — every directory the ingestion agent treated as a unit, with its responsibility and public surface.
+- [Quality](../quality/index.md) — observability into what the run captured (routes, entities, embeddings) and what it skipped.
