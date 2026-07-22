@@ -1,175 +1,111 @@
-# Decision API + OPA Authorization for Integration Hub (IH): 06 July 2026
+# Integration Hub Role Access Verification
 
-## Purpose
+This document captures the current Integration Hub API access model for tenant `riai-sec` and explains how to verify it.
 
-This document explains:
+Policy source:
+- `opa/data/v1/tenants/riai-sec/product_rules/integration_hub.json`
 
-- How IH authentication and authorization works with Decision API and OPA
-- How IH builds the authorization input payload (endpoint, method, mode)
-- Which IH APIs are allowed or denied for Viewer and Manager roles
+## Role Model
 
-It is based on the current IH implementation and existing project docs.
+- `viewer`: ASK mode only
+- `manager`: ASK + Agent + Execute modes
+- Execute operations are manager-only
 
-## High-level Architecture
+## Mode Mapping
 
-```mermaid
-flowchart LR
-    A[Client with Bearer JWT] --> B[Integration Hub FastAPI]
-    B --> C[Token validation via Keycloak JWKS]
-    C --> D[Resolve realm and user]
-    D --> E[Resolve mode ask or agent]
-    E --> F[Decision API /v1/policies/decide]
-    F --> G[OPA policy evaluation]
-    G --> H{decision}
-    H -->|allow| I[IH endpoint executes]
-    H -->|deny| J[HTTP 403 Access denied]
-```
+- ASK mode
+	- Health/read endpoints needed for chat workflows
+	- Chat completion endpoints (streaming and non-streaming)
+	- Evaluation lookup
+- Agent mode
+	- Agent listing and agent details/registration endpoints
+- Execute mode
+	- Journey creation, updates, execution stream, plan operations, and related sub-resources
 
-## End-to-end Request Flow
+## Endpoint Matrix
 
-1. Client calls an IH endpoint with Authorization Bearer token.
-2. IH validates JWT signature, audience, issuer, and expiry.
-3. IH resolves identity fields (realm_id and user_id).
-4. IH derives mode for policy input:
-   - Chat endpoints: ask or agent
-   - All other endpoints: ask
-5. IH calls Decision API with endpoint, verb, and mode.
-6. Decision API evaluates policy in OPA and returns allow or deny.
-7. IH enforces response:
-   - allow -> continue
-   - deny -> return 403
+| Method | Endpoint | Mode | manager | viewer | Notes |
+|---|---|---|---|---|---|
+| GET | `/` | ASK | Yes | No | Root health/info route |
+| GET | `/health` | ASK | Yes | No | Journey Builder health route |
+| GET | `/execution/health` | ASK | Yes | Yes | Execution Service health route |
+| GET | `/v1/models` | ASK | Yes | Yes | Model listing |
+| GET | `/v1/agents` | Agent | Yes | No | List agents |
+| POST | `/v1/agents` | Agent | Yes | No | Upload/register agent |
+| GET | `/v1/agents/{agent_id}` | Agent | Yes | No | Get agent by id |
+| POST | `/v1/agents/{agent_id}` | Agent | Yes | No | Allowed by manager wildcard method set |
+| PATCH | `/v1/agents/{agent_id}` | Agent | Yes | No | Allowed by manager wildcard method set |
+| PUT | `/v1/agents/{agent_id}` | Agent | Yes | No | Allowed by manager wildcard method set |
+| DELETE | `/v1/agents/{agent_id}` | Agent | Yes | No | Allowed by manager wildcard method set |
+| POST | `/v1/chat/completions` | ASK | Yes | Yes | Non-streaming chat completion |
+| POST | `/v1/chat/completions/stream` | ASK | Yes | Yes | Streaming chat completion |
+| POST | `/v1/chat/cache/invalidate` | Execute | Yes | No | Cache invalidation |
+| GET | `/v1/evaluations/{chat_id}` | ASK | Yes | Yes | Evaluation result lookup |
+| POST | `/v1/journeys` | Execute | Yes | No | Create journey |
+| GET | `/v1/journeys/{journey_id}` | Execute | Yes | No | Get journey state |
+| GET | `/v1/journeys/{journey_id}/payload` | Execute | Yes | No | Get journey payload |
+| PATCH | `/v1/journeys/{journey_id}` | Execute | Yes | No | Update journey |
+| DELETE | `/v1/journeys/{journey_id}` | Execute | Yes | No | Cancel journey |
+| GET | `/v1/journeys/{journey_id}/stream` | Execute | Yes | No | Read-only event stream |
+| GET | `/v1/journeys/{journey_id}/context` | Execute | Yes | No | Get journey context |
+| POST | `/v1/journeys/{journey_id}/input` | Execute | Yes | No | Send HITL/user input |
+| POST | `/v1/journeys/{journey_id}/execute/stream` | Execute | Yes | No | Execute stream |
+| GET | `/v1/journeys/{journey_id}/steps/{step_id}` | Execute | Yes | No | Get step result |
+| PUT | `/v1/journeys/{journey_id}/steps/{step_id}/output` | Execute | Yes | No | Allowed by manager wildcard method set |
+| POST | `/v1/journeys/{journey_id}/plan/attach` | Execute | Yes | No | Planning operation |
+| POST | `/v1/journeys/{journey_id}/plan/approve` | Execute | Yes | No | Planning operation |
+| POST | `/v1/journeys/{journey_id}/plan/reject` | Execute | Yes | No | Planning operation |
+| POST | `/v1/journeys/{journey_id}/plan/replan` | Execute | Yes | No | Planning operation |
+| POST | `/v1/journeys/{journey_id}/plan/thinking-state` | Execute | Yes | No | Planning operation |
+| POST | `/v1/journeys/{journey_id}/plan/indicative-context` | Execute | Yes | No | Planning operation |
+| POST | `/v1/journeys/{journey_id}/plan/complete` | Execute | Yes | No | Planning operation |
 
-## How IH Builds Decision API Input
+## Current Policy Implementation Notes
 
-IH sends a POST request to:
+Configured role keys:
+- `manager`
+- `viewer`
 
-- DECISION_API_URL + /v1/policies/decide
+Configured API patterns:
+- `manager` includes:
+	- `/`, `/health`, `/execution/health`, `/v1/models`
+	- `/v1/agents` with methods `GET`, `POST`
+	- `/v1/agents/*` with methods `GET`, `POST`, `PATCH`, `PUT`, `DELETE`
+	- `/v1/chat/completions`, `/v1/chat/completions/stream`
+	- `/v1/chat/cache/invalidate`
+	- `/v1/evaluations/*`
+	- `/v1/journeys`, `/v1/journeys/*` with methods `GET`, `POST`, `PATCH`, `PUT`, `DELETE`
+- `viewer` includes ASK-only:
+	- `/execution/health`, `/v1/models`
+	- `/v1/chat/completions`, `/v1/chat/completions/stream`
+	- `/v1/evaluations/*`
 
-With payload shape:
+Wildcard behavior used by policy engine:
+- `/*` matches any child path under the prefix.
+- Example: `/v1/journeys/*` covers nested paths like `/v1/journeys/{id}/execute/stream` and `/v1/journeys/{id}/steps/{step_id}/output`.
 
-```json
-{
-  "data": {
-    "api": {
-      "uri": "/v1/chat/completions/stream",
-      "verb": "POST"
-    },
-    "metadata": {
-      "agentMode": "ask"
-    },
-    "resource": {
-      "name": "integration-hub",
-      "action": "access",
-      "mode": "ask"
-    }
-  }
-}
-```
+## Quick Verification Checklist
 
-Headers sent by IH:
+Use OPA decision input with same `tenant_id`, `jwt`, and `identity.roles`, then vary `api.uri` and `api.action`.
 
-- Authorization: Bearer <incoming-user-token>
-- x-trace-id: trace id
-- x-request-id: request id
+Expected outcomes:
+- Viewer allow:
+	- `POST /v1/chat/completions`
+	- `POST /v1/chat/completions/stream`
+	- `GET /v1/models`
+	- `GET /v1/evaluations/<id>`
+- Viewer deny:
+	- `GET /v1/agents`
+	- `POST /v1/agents`
+	- `GET /v1/agents/<agent_id>`
+	- `POST /v1/agents/<agent_id>`
+	- `PATCH /v1/agents/<agent_id>`
+	- `PUT /v1/agents/<agent_id>`
+	- `DELETE /v1/agents/<agent_id>`
+	- `POST /v1/journeys`
+	- `POST /v1/journeys/<id>/execute/stream`
+	- `POST /v1/chat/cache/invalidate`
+- Manager allow:
+	- All endpoints in the matrix above (subject to valid tenant/product/JWT checks)
 
-## Mode Resolution Rules in IH
-
-### Chat APIs
-
-For POST /v1/chat/completions and POST /v1/chat/completions/stream:
-
-- ask_mode=true -> mode=ask
-- agentic_mode=true -> mode=agent
-- agentic_mode=false -> mode=ask
-- If both are absent, IH classifies intent:
-  - general intent -> mode=ask
-  - journey intent -> mode=agent
-- If parsing/classification fails, IH falls back to mode=ask
-
-### All Non-chat APIs
-
-IH sends mode=ask.
-
-## OPA Policy Intent (Viewer vs Manager)
-
-Current IH code clearly enforces mode-aware authorization and contains this design rule:
-
-- Viewer should be allowed in ask mode
-- Viewer should be denied in agent mode
-
-Manager role is expected to be allowed for both ask and agent modes by Decision API policy.
-
-Note:
-- The final allow/deny decision is controlled by Decision API policy (OPA), not hardcoded in IH.
-- If policy changes in Decision API, behavior changes without IH code changes.
-
-## API Authorization Matrix (Viewer vs Manager)
-
-Assumption used for this matrix:
-
-- Viewer: allow ask, deny agent
-- Manager: allow ask and agent
-
-### 1) Chat APIs (mode-sensitive)
-
-| API | Method | Mode | Viewer | Manager |
-|---|---|---|---|---|
-| /v1/chat/completions | POST | ask | Allow | Allow |
-| /v1/chat/completions | POST | agent | Deny | Allow |
-| /v1/chat/completions/stream | POST | ask | Allow | Allow |
-| /v1/chat/completions/stream | POST | agent | Deny | Allow |
-
-### 2) Core IH APIs (non-chat, sent as ask)
-
-| API | Method | Mode Sent | Viewer | Manager |
-|---|---|---|---|---|
-| / | GET | ask | Allow | Allow |
-| /health | GET | ask | Allow | Allow |
-| /v1/models | GET | ask | Allow | Allow |
-| /v1/agents | GET | ask | Allow | Allow |
-| /v1/agents/{agent_id} | GET | ask | Allow | Allow |
-| /v1/agents | POST | ask | Allow | Allow |
-| /v1/agents/{agent_id} | PATCH | ask | Allow | Allow |
-| /v1/agents/{agent_id} | DELETE | ask | Allow | Allow |
-
-### 3) Execution Service APIs mounted in IH (non-chat, sent as ask)
-
-| API | Method | Mode Sent | Viewer | Manager |
-|---|---|---|---|---|
-| /execution/health | GET | ask | Allow | Allow |
-| /v1/journeys | POST | ask | Allow | Allow |
-| /v1/journeys/{journey_id} | GET | ask | Allow | Allow |
-| /v1/journeys/{journey_id}/payload | GET | ask | Allow | Allow |
-| /v1/journeys/{journey_id} | PATCH | ask | Allow | Allow |
-| /v1/journeys/{journey_id} | DELETE | ask | Allow | Allow |
-| /v1/journeys/{journey_id}/plan/attach | POST | ask | Allow | Allow |
-| /v1/journeys/{journey_id}/plan/approve | POST | ask | Allow | Allow |
-| /v1/journeys/{journey_id}/plan/reject | POST | ask | Allow | Allow |
-| /v1/journeys/{journey_id}/plan/replan | POST | ask | Allow | Allow |
-| /v1/journeys/{journey_id}/plan/thinking-state | POST | ask | Allow | Allow |
-| /v1/journeys/{journey_id}/plan/indicative-context | POST | ask | Allow | Allow |
-| /v1/journeys/{journey_id}/plan/complete | POST | ask | Allow | Allow |
-| /v1/journeys/{journey_id}/execute/stream | POST | ask | Allow | Allow |
-| /v1/journeys/{journey_id}/stream | GET | ask | Allow | Allow |
-| /v1/journeys/{journey_id}/input | POST | ask | Allow | Allow |
-| /v1/journeys/{journey_id}/context | GET | ask | Allow | Allow |
-
-## Fail-safe and Environment Behavior
-
-- If DECISION_API_ENABLED=true and DECISION_API_URL is missing -> deny.
-- If Decision API call fails/timeouts/errors -> deny.
-- If DECISION_API_ENABLED=false -> decision check bypassed (allow from IH side).
-- Missing or invalid bearer token is rejected before decision call (401).
-
-## Quick Validation Checklist
-
-1. Set DECISION_API_ENABLED=true.
-2. Set DECISION_API_URL to active Decision API service.
-3. Test Viewer token:
-   - Chat ask mode should pass.
-   - Chat agent mode should fail with 403.
-4. Test Manager token:
-   - Both ask and agent mode should pass.
-5. Test Decision API outage:
-   - Requests should fail closed (deny).
-
+If a request is denied, check `reasons[].code` for `API_ACCESS_DENIED` and confirm role name/value in `input.identity.roles` matches exactly (`manager` or `viewer`).
