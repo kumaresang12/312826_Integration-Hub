@@ -219,7 +219,7 @@
     "registered_at": "2026-03-23T10:00:00.000000+00:00",
     "last_executed_at": null,
     "is_active": true,
-    "enabled": true,
+    "enabled": false,
     "tenant_id": "ihtenant1"
   },
   {
@@ -1802,7 +1802,7 @@
         "files": {
           "type": "array",
           "required": false,
-          "description": "Optional file attachment, not urlsOptional multipart file attachments with additional supporting docs such as architecture.pdf or requirements.docx, Do not include URL"
+          "description": "Optional multipart file attachments with additional supporting docs such as architecture.pdf or requirements.docx, Do not include URL"
         }
       },
       "output_schema": {
@@ -2041,32 +2041,57 @@
           "required": true,
           "description": "Required text describing the application or feature to build"
         },
-        "project_name": {
-          "type": "string",
-          "required": false,
-          "description": "Optional project/repository folder name, for example inventory-app"
-        },
-        "files": {
-          "type": "array",
-          "required": false,
-          "description": "Optional multipart file attachments with additional supporting docs such as architecture.pdf or requirements.docx"
-        },
         "figma_url": {
           "type": "string",
           "required": false,
           "description": "Optional Figma design URL. When provided, the agent fetches the Figma design and builds the UI from it. When omitted, the agent uses its own creativity and applies its own CSS styling."
         },
+        "project_name": {
+          "type": "string",
+          "required": false,
+          "description": "Optional project/repository folder name, for example inventory-app"
+        },
         "figma_page_name": {
           "type": "string",
           "required": false,
           "description": "Optional Figma page name to build from. Only used together with figma_url and has no effect without it. Defaults to the first page when not specified, but it should be provided for accurate results."
+        },
+        "files": {
+          "type": "array",
+          "required": false,
+          "description": "Optional multipart file attachments such as architecture.pdf or requirements.docx"
         }
       },
       "output_schema": {
+        "error": {
+          "type": "string",
+          "display": true,
+          "description": "Error message if the build failed, null on success"
+        },
+        "s3_path": {
+          "type": "string",
+          "display": true,
+          "description": "Full S3 URI to the build artifact"
+        },
         "success": {
           "type": "boolean",
           "display": true,
           "description": "Whether the build completed successfully"
+        },
+        "timestamp": {
+          "type": "string",
+          "display": true,
+          "description": "ISO-8601 timestamp of build completion"
+        },
+        "description": {
+          "type": "string",
+          "display": true,
+          "description": "Build description text"
+        },
+        "files_count": {
+          "type": "integer",
+          "display": true,
+          "description": "Number of files in the build output"
         },
         "build_number": {
           "type": "string",
@@ -2078,35 +2103,15 @@
           "display": true,
           "description": "Project folder name used for the build"
         },
-        "description": {
+        "github_branch": {
           "type": "string",
           "display": true,
-          "description": "Build description text"
-        },
-        "s3_path": {
-          "type": "string",
-          "display": true,
-          "description": "Full S3 URI to the build artifact"
+          "description": "GitHub branch name for this build"
         },
         "presigned_url": {
           "type": "string",
           "display": true,
           "description": "Pre-signed download URL for the build artifact"
-        },
-        "files_count": {
-          "type": "integer",
-          "display": true,
-          "description": "Number of files in the build output"
-        },
-        "timestamp": {
-          "type": "string",
-          "display": true,
-          "description": "ISO-8601 timestamp of build completion"
-        },
-        "error": {
-          "type": "string",
-          "display": true,
-          "description": "Error message if the build failed, null on success"
         },
         "github_enabled": {
           "type": "boolean",
@@ -2117,11 +2122,6 @@
           "type": "string",
           "display": true,
           "description": "GitHub repository URL"
-        },
-        "github_branch": {
-          "type": "string",
-          "display": true,
-          "description": "GitHub branch name for this build"
         }
       }
     },
@@ -2317,87 +2317,87 @@
         }
       },
       "input_schema": {
-        "github_branch": {
-          "type": "string",
-          "required": true,
-          "description": "GitHub branch produced by the Code Builder step, for example feat/RIAI-1111-build-20260615061630-ab515e. Retrieved from the Code Builder response (github_branch field)."
-        },
         "project_name": {
           "type": "string",
           "required": true,
           "description": "Project/repository folder name produced by the Code Builder step, for example fullstack-ab515e. Retrieved from the Code Builder response (project_name field)."
+        },
+        "github_branch": {
+          "type": "string",
+          "required": true,
+          "description": "GitHub branch produced by the Code Builder step, for example feat/RIAI-1111-build-20260615061630-ab515e. Retrieved from the Code Builder response (github_branch field)."
         }
       },
       "output_schema": {
-        "success": {
-          "type": "boolean",
-          "display": true,
-          "description": "Whether the deployment completed successfully"
-        },
-        "deployment_id": {
+        "error": {
           "type": "string",
           "display": true,
-          "description": "Unique deployment identifier"
-        },
-        "build_number": {
-          "type": "string",
-          "display": true,
-          "description": "Build identifier that was deployed"
-        },
-        "cloud_provider": {
-          "type": "string",
-          "display": true,
-          "description": "Cloud provider used for deployment"
-        },
-        "service_name": {
-          "type": "string",
-          "display": true,
-          "description": "Deployed service or application name"
-        },
-        "cluster_name": {
-          "type": "string",
-          "display": true,
-          "description": "Cluster name if applicable"
-        },
-        "task_definition": {
-          "type": "string",
-          "display": true,
-          "description": "Task definition ARN if ECS-based"
-        },
-        "image_uri": {
-          "type": "string",
-          "display": true,
-          "description": "Container image URI if applicable"
-        },
-        "app_url": {
-          "type": "string",
-          "display": true,
-          "description": "Live application URL after deployment"
+          "description": "Error message if deployment failed, null on success"
         },
         "status": {
           "type": "string",
           "display": true,
           "description": "Deployment status such as ACTIVE, FAILED"
         },
-        "health_check": {
+        "app_url": {
           "type": "string",
           "display": true,
-          "description": "Post-deployment health check result"
+          "description": "Live application URL after deployment"
         },
         "message": {
           "type": "string",
           "display": true,
           "description": "Deployment summary for display to the user"
         },
+        "success": {
+          "type": "boolean",
+          "display": true,
+          "description": "Whether the deployment completed successfully"
+        },
+        "image_uri": {
+          "type": "string",
+          "display": true,
+          "description": "Container image URI if applicable"
+        },
         "timestamp": {
           "type": "string",
           "display": true,
           "description": "ISO-8601 timestamp of deployment completion"
         },
-        "error": {
+        "build_number": {
           "type": "string",
           "display": true,
-          "description": "Error message if deployment failed, null on success"
+          "description": "Build identifier that was deployed"
+        },
+        "cluster_name": {
+          "type": "string",
+          "display": true,
+          "description": "Cluster name if applicable"
+        },
+        "health_check": {
+          "type": "string",
+          "display": true,
+          "description": "Post-deployment health check result"
+        },
+        "service_name": {
+          "type": "string",
+          "display": true,
+          "description": "Deployed service or application name"
+        },
+        "deployment_id": {
+          "type": "string",
+          "display": true,
+          "description": "Unique deployment identifier"
+        },
+        "cloud_provider": {
+          "type": "string",
+          "display": true,
+          "description": "Cloud provider used for deployment"
+        },
+        "task_definition": {
+          "type": "string",
+          "display": true,
+          "description": "Task definition ARN if ECS-based"
         }
       }
     },
@@ -2899,6 +2899,7 @@
             "branch": {
               "type": "string",
               "required": true,
+              "default": "main",
               "description": "Branch to checkout for analysis"
             },
             "token": {
@@ -2923,36 +2924,52 @@
         "wait_timeout_ms": {
           "type": "integer",
           "required": true,
-          "default": 1800000,
+          "default": 3600000,
           "description": "Maximum time in milliseconds to wait for pipeline completion"
+        },
+        "output_docs_branch": {
+          "type": "string",
+          "required": true,
+          "description": "Branch where the generated documentation will be pushed. Must be a valid branch name."
         },
         "pushOutputDocs": {
           "type": "boolean",
           "required": true,
           "default": true,
           "description": "Whether to push generated documentation back to the repository"
-        },
-        "output_docs_branch": {
-          "type": "string",
-          "required": true,
-          "description": "Branch where the generated documentation will be pushed . Must be a valid branch name."
         }
       },
       "output_schema": {
-        "run_id": {
-          "type": "string",
-          "display": true,
-          "description": "Unique identifier for this analysis run"
-        },
         "mode": {
           "type": "string",
           "display": true,
           "description": "Analysis mode executed (e.g. full-analysis, reverse)"
         },
+        "errors": {
+          "type": "array",
+          "display": true,
+          "description": "List of errors encountered during pipeline execution, empty on success"
+        },
+        "run_id": {
+          "type": "string",
+          "display": true,
+          "description": "Unique identifier for this analysis run"
+        },
         "status": {
           "type": "string",
           "display": true,
           "description": "Pipeline execution status (completed, degraded, failed, running)"
+        },
+        "expires_in": {
+          "type": "integer",
+          "display": false,
+          "description": "Seconds until the result_url pre-signed URL expires"
+        },
+        "result_url": {
+          "type": "string",
+          "display": true,
+          "verbose": true,
+          "description": "Pre-signed URL to download the full run result JSON from object storage"
         },
         "started_at": {
           "type": "string",
@@ -2964,16 +2981,6 @@
           "display": true,
           "description": "ISO-8601 timestamp when the pipeline completed"
         },
-        "errors": {
-          "type": "array",
-          "display": true,
-          "description": "List of errors encountered during pipeline execution, empty on success"
-        },
-        "degraded_reasons": {
-          "type": "array",
-          "display": true,
-          "description": "List of stage names that completed in a degraded state (e.g. doc_synthesis, verification_critic)"
-        },
         "output_results": {
           "type": "array",
           "display": true,
@@ -2981,51 +2988,21 @@
           "items": {
             "type": "object",
             "properties": {
-              "kind": {
-                "type": "string",
-                "description": "Output target type (s3 or git_pr)"
-              },
-              "ok": {
-                "type": "boolean",
-                "description": "Whether delivery to this target succeeded"
-              },
-              "location": {
-                "type": "string",
-                "description": "S3/MinIO URI (s3) or repository URL with branch (git_pr)"
-              },
-              "file_count": {
-                "type": "integer",
-                "description": "Number of files written to this target"
-              },
-              "detail": {
-                "type": "string",
-                "description": "Additional delivery detail or error message, null when none"
-              },
-              "branch": {
-                "type": "string",
-                "description": "Git branch pushed for git_pr targets, null for s3"
-              },
-              "commit_sha": {
-                "type": "string",
-                "description": "Commit SHA for git_pr targets, null for s3"
-              },
-              "pr_url": {
-                "type": "string",
-                "description": "Pull request URL when a PR was created, null otherwise"
-              }
+              "ok": { "type": "boolean", "description": "Whether delivery to this target succeeded" },
+              "kind": { "type": "string", "description": "Output target type (s3 or git_pr)" },
+              "branch": { "type": "string", "description": "Git branch pushed for git_pr targets, null for s3" },
+              "detail": { "type": "string", "description": "Additional delivery detail or error message, null when none" },
+              "pr_url": { "type": "string", "description": "Pull request URL when a PR was created, null otherwise" },
+              "location": { "type": "string", "description": "S3/MinIO URI (s3) or repository URL with branch (git_pr)" },
+              "commit_sha": { "type": "string", "description": "Commit SHA for git_pr targets, null for s3" },
+              "file_count": { "type": "integer", "description": "Number of files written to this target" }
             }
           }
         },
-        "result_url": {
-          "type": "string",
+        "degraded_reasons": {
+          "type": "array",
           "display": true,
-          "verbose": true,
-          "description": "Pre-signed URL to download the full run result JSON from object storage"
-        },
-        "expires_in": {
-          "type": "integer",
-          "display": false,
-          "description": "Seconds until the result_url pre-signed URL expires"
+          "description": "List of stage names that completed in a degraded state (e.g. doc_synthesis, verification_critic)"
         }
       }
     },
@@ -3071,7 +3048,7 @@
     "registered_at": "2026-04-24T00:00:00.000000+00:00",
     "last_executed_at": null,
     "is_active": true,
-    "enabled": true,
+    "enabled": false,
     "tenant_id": "ihtenant1"
   },
   {
@@ -3227,11 +3204,6 @@
           "required": true,
           "description": "Step instruction / synthesized prompt for the ITSM orchestrator. The agent infers the ITSM step (Collect Ticket Details & History, Identify Fix Patterns, Analyze Repository & Generate Fix Plan, Confirm Fix Execution, Implement Fix, Resolve Ticket, Summarize Resolution) from this text and extracts the incident number from the prompt and upstream step output."
         },
-        "incident_number": {
-          "type": "string",
-          "required": true,
-          "description": "ticket or incident number (e.g. INC0010001, JIRA-123, CASE00001)"
-        },
         "session_id": {
           "type": "string",
           "required": false,
@@ -3257,6 +3229,11 @@
           "type": "string",
           "required": false,
           "description": "GitHub personal access token pre-supplied by the canvas via PROJECT_CONTEXT (type=itsm). Treated as a secret; injected via journey metadata and never echoed in chat-visible text."
+        },
+        "incident_number": {
+          "type": "string",
+          "required": true,
+          "description": "ticket or incident number (e.g. INC0010001, JIRA-123, CASE00001)"
         }
       },
       "output_schema": {
@@ -3319,7 +3296,7 @@
     "registered_at": "2026-05-05T00:00:00.000000+00:00",
     "last_executed_at": null,
     "is_active": true,
-    "enabled": false
+    "enabled": true
   },
   {
     "agent_id": "rca-cross-signal-001",
@@ -3589,7 +3566,7 @@
     "registered_at": "2026-05-25T12:00:00.000000+00:00",
     "last_executed_at": null,
     "is_active": true,
-    "enabled": false,
+    "enabled": true,
     "tenant_id": "ihtenant1"
   },
   {
