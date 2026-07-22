@@ -453,7 +453,7 @@
     "registered_at": "2026-03-23T10:00:00.000000+00:00",
     "last_executed_at": null,
     "is_active": true,
-    "enabled": true,
+    "enabled": false,
     "tenant_id": "ihtenant1"
   },
   {
@@ -688,7 +688,7 @@
     "registered_at": "2026-03-23T10:00:00.000000+00:00",
     "last_executed_at": null,
     "is_active": true,
-    "enabled": true,
+    "enabled": false,
     "tenant_id": "ihtenant1"
   },
   {
@@ -922,7 +922,7 @@
     "registered_at": "2026-03-23T10:00:00.000000+00:00",
     "last_executed_at": null,
     "is_active": true,
-    "enabled": true,
+    "enabled": false,
     "tenant_id": "ihtenant1"
   },
   {
@@ -1158,7 +1158,7 @@
     "registered_at": "2026-03-23T10:00:00.000000+00:00",
     "last_executed_at": null,
     "is_active": true,
-    "enabled": true,
+    "enabled": false,
     "tenant_id": "ihtenant1"
   },
   {
@@ -1626,7 +1626,7 @@
     "registered_at": "2026-03-23T10:00:00.000000+00:00",
     "last_executed_at": null,
     "is_active": true,
-    "enabled": true,
+    "enabled": false,
     "tenant_id": "ihtenant1"
   },
   {
@@ -1860,7 +1860,7 @@
     "registered_at": "2026-03-23T10:00:00.000000+00:00",
     "last_executed_at": null,
     "is_active": true,
-    "enabled": true,
+    "enabled": false,
     "tenant_id": "ihtenant1"
   },
   {
@@ -2017,7 +2017,7 @@
       "type": "aws_bedrock",
       "protocol": "http",
       "http_config": {
-        "base_url": "https://dev01-ih-agents.riai-le.accenture.com/riai/agent/builder",
+        "base_url": "http://localhost:8000",
         "endpoints": {
           "execute": {
             "path": "/api/build"
@@ -2036,64 +2036,19 @@
         }
       },
       "input_schema": {
-        "product_requirements": {
+         "build_id": {
           "type": "string",
           "required": true,
-          "description": "Required text describing the application or feature to build"
-        },
-        "figma_url": {
-          "type": "string",
-          "required": false,
-          "description": "Optional Figma design URL. When provided, the agent fetches the Figma design and builds the UI from it. When omitted, the agent uses its own creativity and applies its own CSS styling."
-        },
-        "project_name": {
-          "type": "string",
-          "required": false,
-          "description": "Optional project/repository folder name, for example inventory-app"
-        },
-        "figma_page_name": {
-          "type": "string",
-          "required": false,
-          "description": "Optional Figma page name to build from. Only used together with figma_url and has no effect without it. Defaults to the first page when not specified, but it should be provided for accurate results."
-        },
-        "files": {
-          "type": "array",
-          "required": false,
-          "description": "Optional multipart file attachments such as architecture.pdf or requirements.docx"
+          "description": "The build_id from the upstream step output"
         }
       },
       "output_schema": {
-        "error": {
-          "type": "string",
-          "display": true,
-          "description": "Error message if the build failed, null on success"
-        },
-        "s3_path": {
-          "type": "string",
-          "display": true,
-          "description": "Full S3 URI to the build artifact"
-        },
         "success": {
           "type": "boolean",
           "display": true,
           "description": "Whether the build completed successfully"
         },
-        "timestamp": {
-          "type": "string",
-          "display": true,
-          "description": "ISO-8601 timestamp of build completion"
-        },
-        "description": {
-          "type": "string",
-          "display": true,
-          "description": "Build description text"
-        },
-        "files_count": {
-          "type": "integer",
-          "display": true,
-          "description": "Number of files in the build output"
-        },
-        "build_number": {
+        "build_id": {
           "type": "string",
           "display": true,
           "description": "Unique build identifier"
@@ -2103,25 +2058,50 @@
           "display": true,
           "description": "Project folder name used for the build"
         },
-        "github_branch": {
+        "description": {
           "type": "string",
           "display": true,
-          "description": "GitHub branch name for this build"
+          "description": "Build description text"
         },
-        "presigned_url": {
-          "type": "string",
-          "display": true,
-          "description": "Pre-signed download URL for the build artifact"
-        },
-        "github_enabled": {
+        "react_build_success": {
           "type": "boolean",
           "display": true,
-          "description": "Whether GitHub integration was used"
+          "description": "Whether the React frontend build succeeded"
+        },
+        "contract_issues": {
+          "type": "array",
+          "display": true,
+          "description": "List of contract validation issues found during build"
+        },
+        "contract_paths": {
+          "type": "integer",
+          "display": true,
+          "description": "Number of API contract paths implemented"
+        },
+        "files_count": {
+          "type": "integer",
+          "display": true,
+          "description": "Number of files in the build output"
+        },
+        "timestamp": {
+          "type": "string",
+          "display": true,
+          "description": "ISO-8601 timestamp of build completion"
+        },
+        "error": {
+          "type": "string",
+          "display": true,
+          "description": "Error message if the build failed, null on success"
         },
         "github_repo_url": {
           "type": "string",
           "display": true,
           "description": "GitHub repository URL"
+        },
+        "github_branch": {
+          "type": "string",
+          "display": true,
+          "description": "GitHub branch name for this build"
         }
       }
     },
@@ -2298,7 +2278,7 @@
       "type": "aws_bedrock",
       "protocol": "http",
       "http_config": {
-        "base_url": "https://dev01-ih-agents.riai-le.accenture.com/riai/agent/deployer",
+        "base_url": "http://localhost:8111",
         "endpoints": {
           "execute": {
             "path": "/api/deploy"
@@ -3296,7 +3276,7 @@
     "registered_at": "2026-05-05T00:00:00.000000+00:00",
     "last_executed_at": null,
     "is_active": true,
-    "enabled": true
+    "enabled": false
   },
   {
     "agent_id": "rca-cross-signal-001",
@@ -3566,7 +3546,7 @@
     "registered_at": "2026-05-25T12:00:00.000000+00:00",
     "last_executed_at": null,
     "is_active": true,
-    "enabled": true,
+    "enabled": false,
     "tenant_id": "ihtenant1"
   },
   {
@@ -4050,7 +4030,7 @@
       }
     },
     "status": "active",
-    "enabled": true,
+    "enabled": false,
     "is_active": true,
     "registered_at": null
   },
@@ -4363,7 +4343,7 @@
       }
     },
     "status": "active",
-    "enabled": true,
+    "enabled": false,
     "is_active": true,
     "registered_at": null
   },
@@ -4802,8 +4782,632 @@
       }
     },
     "status": "active",
-    "enabled": true,
+    "enabled": false,
     "is_active": true,
     "registered_at": null
+  },
+    {
+    "agent_id": "specwriter-015",
+    "agent_name": "Specification Writer",
+    "display_name": "Specification Writer",
+    "agent_type": "framework",
+    "provider": "aws_bedrock",
+    "url": "http://localhost:8012/api/specification",
+    "protocol_version": "1.0",
+    "agent_card": {
+      "name": "Specification Writer",
+      "description": "Technical Specification Writer specializing in translating product requirements and Figma design summaries into structured technical specifications including user stories, functional requirements, key entities, and success criteria.",
+      "provider": "AWS Bedrock",
+      "url": "http://localhost:8012/api/specification",
+      "version": "1.0.0",
+      "documentationUrl": "http://localhost:8012/docs",
+      "model": {
+        "name": "Claude 3.5 Sonnet",
+        "version": "20241022",
+        "type": "specification-model",
+        "contextWindow": 200000,
+        "maxOutputTokens": 8192,
+        "supportedLanguages": [
+          "en"
+        ]
+      },
+      "capabilities": {
+        "streaming": true,
+        "pushNotifications": false,
+        "stateTransitionHistory": true
+      },
+      "authentication": {
+        "schemes": [
+          "Bearer"
+        ]
+      },
+      "pricing": {
+        "model": "pay-per-use",
+        "currency": "USD",
+        "ratePerRequest": 0.001,
+        "ratePerToken": 2e-05,
+        "freeTrialAvailable": true
+      },
+      "industry": [
+        "Technology",
+        "Finance",
+        "Healthcare",
+        "Enterprise"
+      ],
+      "region": [
+        "us-east-1",
+        "us-west-2",
+        "eu-west-1"
+      ],
+      "skills": [
+        {
+          "id": "spec-generation",
+          "name": "Specification Generation",
+          "description": "Translate product requirements and Figma design summaries into structured technical specifications with user stories, functional requirements, and acceptance criteria.",
+          "inputModes": [
+            "text"
+          ],
+          "outputModes": [
+            "text",
+            "file"
+          ],
+          "examples": [
+            "Generate feature specification from requirements",
+            "Create technical spec from Figma designs",
+            "Produce structured specification document"
+          ]
+        },
+        {
+          "id": "figma-analysis",
+          "name": "Figma Design Analysis",
+          "description": "Analyze Figma design files to extract UI flows, screen specifications, and interaction patterns for specification documents.",
+          "inputModes": [
+            "text"
+          ],
+          "outputModes": [
+            "text",
+            "file"
+          ],
+          "examples": [
+            "Analyze Figma screens and generate specs",
+            "Extract user flows from design mockups",
+            "Map Figma frames to functional requirements"
+          ]
+        },
+        {
+          "id": "requirements-structuring",
+          "name": "Requirements Structuring",
+          "description": "Structure raw product requirements into formal specification format with prioritized user stories, entities, assumptions, and constraints.",
+          "inputModes": [
+            "text"
+          ],
+          "outputModes": [
+            "text",
+            "file"
+          ],
+          "examples": [
+            "Structure requirements into user stories",
+            "Define key entities and relationships",
+            "Prioritize functional requirements"
+          ]
+        }
+      ],
+      "defaultInputModes": [
+        "text"
+      ],
+      "defaultOutputModes": [
+        "text",
+        "file"
+      ]
+    },
+    "runtime": {
+      "type": "aws_bedrock",
+      "protocol": "http",
+      "http_config": {
+        "base_url": "http://localhost:8012",
+        "endpoints": {
+          "execute": {
+            "path": "/api/specification"
+          }
+        },
+        "http_method": "POST",
+        "headers": {
+          "Content-Type": "multipart/form-data",
+          "Accept": "application/json",
+          "X-API-KEY": "ihagentkey123"
+        },
+        "timeout": 620,
+        "auth": {
+          "type": "api_key",
+          "api_key": "ihagentkey123"
+        }
+      },
+      "input_schema": {
+        "product_requirements": {
+          "type": "string",
+          "required": true,
+          "description": "Required text describing the product requirements for specification generation"
+        },
+        "project_name": {
+          "type": "string",
+          "required": false,
+          "description": "Optional project/repository folder name"
+        },
+        "files": {
+          "type": "array",
+          "required": false,
+          "description": "Optional multipart file attachments with additional supporting docs such as architecture.pdf or requirements.docx, Do not include URL"
+        },
+        "figma_url": {
+          "type": "string",
+          "required": false,
+          "description": "Optional Figma design URL. When provided, the agent fetches the Figma design and generates specifications from it."
+        },
+        "matched_frames": {
+          "type": "string",
+          "required": false,
+          "description": "JSON array of Figma frame_ids from the Figma Processor Agent, e.g. '[\"11877:1234\", \"11877:5678\"]'. Defaults to empty array when not provided."
+        }
+      },
+      "output_schema": {
+        "success": {
+          "type": "boolean",
+          "display": true,
+          "description": "Whether the specification generation completed successfully"
+        },
+        "build_id": {
+          "type": "string",
+          "display": true,
+          "description": "Unique build/specification identifier"
+        },
+        "result_url": {
+          "type": "string",
+          "display": true,
+          "verbose": true,
+          "description": "Pre-signed URL to download the full run result JSON from object storage"
+        },
+        "error": {
+          "type": "string",
+          "display": true,
+          "description": "Error message if the specification generation failed, null on success"
+        }
+      }
+    },
+    "skills": [
+      {
+        "id": "spec-generation",
+        "name": "Specification Generation",
+        "description": "Translate product requirements and Figma design summaries into structured technical specifications."
+      },
+      {
+        "id": "figma-analysis",
+        "name": "Figma Design Analysis",
+        "description": "Analyze Figma design files to extract UI flows, screen specifications, and interaction patterns."
+      },
+      {
+        "id": "requirements-structuring",
+        "name": "Requirements Structuring",
+        "description": "Structure raw product requirements into formal specification format with user stories, entities, and constraints."
+      }
+    ],
+    "supported_input_modes": [
+      "text"
+    ],
+    "supported_output_modes": [
+      "text",
+      "file"
+    ],
+    "description": "Technical Specification Writer that translates product requirements and Figma design summaries into structured technical specifications including user stories, functional requirements, key entities, and success criteria.",
+    "version": "1.0.0",
+    "tags": [
+      "specification",
+      "requirements",
+      "figma-analysis",
+      "technical-writing",
+      "user-stories",
+      "functional-requirements"
+    ],
+    "metadata": {},
+    "status": "active",
+    "registered_at": "2026-06-29T10:00:00.000000+00:00",
+    "last_executed_at": null,
+    "is_active": true,
+    "enabled": true,
+    "tenant_id": "ihtenant1"
+  },
+  {
+    "agent_id": "contract-architect-017",
+    "agent_name": "Contract Architect",
+    "display_name": "Contract Architect",
+    "agent_type": "framework",
+    "provider": "aws_bedrock",
+    "url": "http://localhost:6000/api/contract",
+    "protocol_version": "1.0",
+    "agent_card": {
+      "name": "Contract Architect",
+      "description": "API Contract Architect specializing in defining system-level design, generating OpenAPI specifications, and producing core data models and schema definitions from upstream specification outputs.",
+      "provider": "AWS Bedrock",
+      "url": "http://localhost:6000/api/contract",
+      "version": "1.0.0",
+      "documentationUrl": "http://localhost:6000/docs",
+      "model": {
+        "name": "Claude 3.5 Sonnet",
+        "version": "20241022",
+        "type": "contract-model",
+        "contextWindow": 200000,
+        "maxOutputTokens": 8192,
+        "supportedLanguages": [
+          "en"
+        ]
+      },
+      "capabilities": {
+        "streaming": true,
+        "pushNotifications": false,
+        "stateTransitionHistory": true
+      },
+      "authentication": {
+        "schemes": [
+          "Bearer"
+        ]
+      },
+      "pricing": {
+        "model": "pay-per-use",
+        "currency": "USD",
+        "ratePerRequest": 0.001,
+        "ratePerToken": 2e-05,
+        "freeTrialAvailable": true
+      },
+      "industry": [
+        "Technology",
+        "Finance",
+        "Healthcare",
+        "Enterprise"
+      ],
+      "region": [
+        "us-east-1",
+        "us-west-2",
+        "eu-west-1"
+      ],
+      "skills": [
+        {
+          "id": "openapi-generation",
+          "name": "OpenAPI Contract Generation",
+          "description": "Generate full OpenAPI specification documents from upstream feature specifications and development plans.",
+          "inputModes": [
+            "text"
+          ],
+          "outputModes": [
+            "text",
+            "file"
+          ],
+          "examples": [
+            "Generate openapi.json from feature spec",
+            "Create API contracts from specifications",
+            "Produce OpenAPI document with all paths"
+          ]
+        },
+        {
+          "id": "data-model-design",
+          "name": "Data Model & Schema Design",
+          "description": "Define core data models, entity schemas, and relationships for the application architecture.",
+          "inputModes": [
+            "text"
+          ],
+          "outputModes": [
+            "text",
+            "file"
+          ],
+          "examples": [
+            "Define data models from specification",
+            "Create schema definitions for entities",
+            "Design database schema from requirements"
+          ]
+        },
+        {
+          "id": "contract-validation",
+          "name": "Contract Validation & Consistency",
+          "description": "Validate API contracts for completeness, consistency, and alignment with upstream specifications.",
+          "inputModes": [
+            "text"
+          ],
+          "outputModes": [
+            "text",
+            "file"
+          ],
+          "examples": [
+            "Validate contract against specification",
+            "Check API path coverage",
+            "Verify schema consistency"
+          ]
+        }
+      ],
+      "defaultInputModes": [
+        "text"
+      ],
+      "defaultOutputModes": [
+        "text",
+        "file"
+      ]
+    },
+    "runtime": {
+      "type": "aws_bedrock",
+      "protocol": "http",
+      "http_config": {
+        "base_url": "http://localhost:6000",
+        "endpoints": {
+          "execute": {
+            "path": "/api/contract"
+          }
+        },
+        "http_method": "POST",
+        "headers": {
+          "Content-Type": "multipart/form-data",
+          "Accept": "application/json",
+          "X-API-KEY": "ihagentkey123"
+        },
+        "timeout": 620,
+        "auth": {
+          "type": "api_key",
+          "api_key": "ihagentkey123"
+        }
+      },
+      "input_schema": {
+        "build_id": {
+          "type": "string",
+          "required": true,
+          "description": "The build_id from the upstream Specification/Planner step output"
+        }
+      },
+      "output_schema": {
+        "success": {
+          "type": "boolean",
+          "display": true,
+          "description": "Whether the contract generation completed successfully"
+        },
+        "build_id": {
+          "type": "string",
+          "display": true,
+          "description": "Build identifier carried forward from upstream steps"
+        },
+        "result_url": {
+          "type": "string",
+          "display": true,
+          "verbose": true,
+          "description": "Pre-signed URL to download the full run result JSON from object storage"
+        },
+        "error": {
+          "type": "string",
+          "display": true,
+          "description": "Error message if contract generation failed, null on success"
+        }
+      }
+    },
+    "skills": [
+      {
+        "id": "openapi-generation",
+        "name": "OpenAPI Contract Generation",
+        "description": "Generate full OpenAPI specification documents from upstream feature specifications."
+      },
+      {
+        "id": "data-model-design",
+        "name": "Data Model & Schema Design",
+        "description": "Define core data models, entity schemas, and relationships for application architecture."
+      },
+      {
+        "id": "contract-validation",
+        "name": "Contract Validation & Consistency",
+        "description": "Validate API contracts for completeness and alignment with specifications."
+      }
+    ],
+    "supported_input_modes": [
+      "text"
+    ],
+    "supported_output_modes": [
+      "text",
+      "file"
+    ],
+    "description": "API Contract Architect that defines system-level design, generates OpenAPI specifications (openapi.json), and produces core data models and schema definitions from upstream specification outputs.",
+    "version": "1.0.0",
+    "tags": [
+      "openapi",
+      "contract",
+      "api-design",
+      "data-models",
+      "schema-design",
+      "architecture"
+    ],
+    "metadata": {},
+    "status": "active",
+    "registered_at": "2026-07-01T10:00:00.000000+00:00",
+    "last_executed_at": null,
+    "is_active": true,
+    "enabled": true,
+    "tenant_id": "ihtenant1"
+  },
+  {
+    "agent_id": "figma-processor-018",
+    "agent_name": "Figma Processor",
+    "display_name": "Figma Processor",
+    "agent_type": "framework",
+    "provider": "aws_bedrock",
+    "url": "http://localhost:4000/api/process",
+    "protocol_version": "1.0",
+    "agent_card": {
+      "name": "Figma Processor",
+      "description": "Figma Design Processor that analyses Figma design URLs, extracts relevant frames matching the product requirements, and produces a list of matched frame IDs for downstream specification and build agents.",
+      "provider": "AWS Bedrock",
+      "url": "http://localhost:4000/api/process",
+      "version": "1.0.0",
+      "documentationUrl": "http://localhost:4000/docs",
+      "model": {
+        "name": "Claude 3.5 Sonnet",
+        "version": "20241022",
+        "type": "figma-processor-model",
+        "contextWindow": 200000,
+        "maxOutputTokens": 8192,
+        "supportedLanguages": [
+          "en"
+        ]
+      },
+      "capabilities": {
+        "streaming": true,
+        "pushNotifications": false,
+        "stateTransitionHistory": true
+      },
+      "authentication": {
+        "schemes": [
+          "Bearer"
+        ]
+      },
+      "pricing": {
+        "model": "pay-per-use",
+        "currency": "USD",
+        "ratePerRequest": 0.001,
+        "ratePerToken": 2e-05,
+        "freeTrialAvailable": true
+      },
+      "industry": [
+        "Technology",
+        "Finance",
+        "Healthcare",
+        "Enterprise"
+      ],
+      "region": [
+        "us-east-1",
+        "us-west-2",
+        "eu-west-1"
+      ],
+      "skills": [
+        {
+          "id": "figma-frame-extraction",
+          "name": "Figma Frame Extraction",
+          "description": "Analyse Figma design URLs and extract frames that match the provided product requirements.",
+          "inputModes": [
+            "text"
+          ],
+          "outputModes": [
+            "text"
+          ],
+          "examples": [
+            "Extract matched frames from Figma design",
+            "Identify relevant Figma frames for requirements",
+            "Process Figma URL and return frame IDs"
+          ]
+        },
+        {
+          "id": "figma-design-analysis",
+          "name": "Figma Design Analysis",
+          "description": "Analyse Figma designs to understand screen layouts, components, and interaction flows for downstream processing.",
+          "inputModes": [
+            "text"
+          ],
+          "outputModes": [
+            "text"
+          ],
+          "examples": [
+            "Analyse Figma design structure",
+            "Identify UI components in design",
+            "Map design screens to requirements"
+          ]
+        }
+      ],
+      "defaultInputModes": [
+        "text"
+      ],
+      "defaultOutputModes": [
+        "text"
+      ]
+    },
+    "runtime": {
+      "type": "aws_bedrock",
+      "protocol": "http",
+      "http_config": {
+        "base_url": "http://localhost:4000",
+        "endpoints": {
+          "execute": {
+            "path": "/api/process"
+          }
+        },
+        "http_method": "POST",
+        "headers": {
+          "Content-Type": "multipart/form-data",
+          "Accept": "application/json",
+          "X-API-KEY": "ihagentkey123"
+        },
+        "timeout": 620,
+        "auth": {
+          "type": "api_key",
+          "api_key": "ihagentkey123"
+        }
+      },
+      "input_schema": {
+        "product_requirements": {
+          "type": "string",
+          "required": true,
+          "description": "Text describing the product requirements to match against Figma frames"
+        },
+        "figma_url": {
+          "type": "string",
+          "required": true,
+          "description": "Figma design URL to process and extract frames from"
+        },
+        "project_name": {
+          "type": "string",
+          "required": false,
+          "description": "Optional project/repository folder name"
+        }
+      },
+      "output_schema": {
+        "success": {
+          "type": "boolean",
+          "display": true,
+          "description": "Whether the Figma processing completed successfully"
+        },
+        "message": {
+          "type": "string",
+          "display": true,
+          "description": "Status message describing the processing result"
+        },
+        "matched_frames": {
+          "type": "array",
+          "display": true,
+          "description": "List of Figma frame IDs that matched the product requirements, e.g. ['11877:1234', '11877:5678']"
+        }
+      }
+    },
+    "skills": [
+      {
+        "id": "figma-frame-extraction",
+        "name": "Figma Frame Extraction",
+        "description": "Analyse Figma design URLs and extract frames that match the provided product requirements."
+      },
+      {
+        "id": "figma-design-analysis",
+        "name": "Figma Design Analysis",
+        "description": "Analyse Figma designs to understand screen layouts, components, and interaction flows."
+      }
+    ],
+    "supported_input_modes": [
+      "text"
+    ],
+    "supported_output_modes": [
+      "text"
+    ],
+    "description": "Figma Design Processor that analyses Figma design URLs, extracts relevant frames matching product requirements, and produces matched frame IDs for downstream specification and build agents.",
+    "version": "1.0.0",
+    "tags": [
+      "figma",
+      "design-processing",
+      "frame-extraction",
+      "ui-analysis",
+      "design-to-code"
+    ],
+    "metadata": {},
+    "status": "active",
+    "registered_at": "2026-07-03T10:00:00.000000+00:00",
+    "last_executed_at": null,
+    "is_active": true,
+    "enabled": true,
+    "tenant_id": "ihtenant1"
   }
 ]

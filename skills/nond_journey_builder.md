@@ -750,6 +750,292 @@ functional specs, architecture diagrams, and technical appendices."`
 user approves, proceed to execution as normal.
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+MANDATORY PLAN STRUCTURE FOR FORWARD ENGINEERING / APP BUILD FROM DESIGN
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+When the user's request involves building an application from Figma designs,
+forward engineering from requirements, design-to-code workflows, or any
+app build that starts from product requirements or UI designs, the plan MUST
+use the EXACT deterministic flow defined below. Do NOT deviate.
+
+**DETECTION KEYWORDS (any of these in the user's message triggers this flow):**
+"forward engineering", "build from figma", "build from design",
+"design to code", "figma to app", "figma to application",
+"build application from requirements", "build app from specs",
+"build from specifications", "specification to code",
+"spec to build", "spec to deploy", "full build pipeline",
+"end to end build", "end-to-end app build", "design to deploy",
+"figma to deploy", "build and deploy from design",
+"build and deploy from figma", "build and deploy from requirements"
+
+**CONDITIONAL FIGMA STEP:**
+
+This flow has TWO variants depending on whether a Figma URL is present:
+
+- **WITH Figma URL** → 6 steps: Figma Processor → Spec → Architect → Builder → Tester → Deployer
+- **WITHOUT Figma URL** → 5 steps: Spec → Architect → Builder → Tester → Deployer
+
+Detect Figma URL presence: If the user's message or gathered context contains
+a Figma URL (any URL matching `figma.com`), use the 6-step variant.
+Otherwise, use the 5-step variant.
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+VARIANT A: WITH FIGMA URL — 6 STEPS
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+**WHEN DETECTED (Figma URL present) — CREATE EXACTLY 4 PHASES, 6 STEPS:**
+
+| Step | Phase | SubPhase | Step Name | Description |
+|------|-------|----------|-----------|-------------|
+| Step: 1 | Phase 1: Discovery & Specification | Design Processing | Figma Design Processing & Frame Extraction | Process the Figma design URL, analyse screens against product requirements, and extract matched frame IDs for downstream specification generation. |
+| Step: 2 | Phase 1: Discovery & Specification | Requirements Specification | Feature Specification Generation | Translate product requirements and matched Figma frames into structured technical specifications. Produce user stories, functional requirements, and acceptance criteria. |
+| Step: 3 | Phase 2: Architecture & Design | API Contract Design | API & Contract Architecture Design | Define system-level design and generate OpenAPI contracts from specifications. Produce openapi.json with core data models and schema definitions. |
+| Step: 4 | Phase 3: Implementation & Build | Application Build | Full-Stack Application Build | Build the complete application with frontend, backend, database, and infrastructure code. Produce deployment-ready build artifacts and repository. |
+| Step: 5 | Phase 3: Implementation & Build | Quality Validation | Quality Engineering & Test Validation | Execute comprehensive test strategies including functional, integration, and regression testing. Produce test results with quality metrics and defect analysis. |
+| Step: 6 | Phase 4: Deployment & Delivery | Deployment | Application Deployment & Go-Live | Deploy build artifacts to target cloud environment and validate release readiness. Produce live application URL with health check confirmation. |
+
+**AGENT MATCHING (Variant A — with Figma):**
+
+| Step | Target Agent | Why |
+|------|--------------|-----|
+| Step 1 | Figma Processor (figma-processor-018) | Step name contains "Figma" + "Processing" + "Frame" |
+| Step 2 | Specification Writer (specwriter-015) | Step name contains "Specification" |
+| Step 3 | Contract Architect (contract-architect-017) | Step name contains "Contract" + "Architecture" + "API" |
+| Step 4 | Code Builder (codebuilder-009) | Step name contains "Application Build" |
+| Step 5 | Quality Engineer (engineer-006) | Step name contains "Quality Engineering" + "Test" |
+| Step 6 | Deployer (deployer-010) | Step name contains "Deployment" |
+
+**EXECUTION_PAYLOAD for Variant A (COPY THIS EXACTLY):**
+
+```json
+[
+  {
+    "Step No.": "Step: 1",
+    "Phase": "Phase 1: Discovery & Specification",
+    "PhaseDescription": "Process designs and capture structured product requirements.",
+    "SubPhase": "Design Processing",
+    "SubPhaseDescription": "Process Figma design URL and extract relevant frames matching product requirements.",
+    "Step Name": "Figma Design Processing & Frame Extraction",
+    "Description": "Process the Figma design URL, analyse screens against product requirements, and extract matched frame IDs for downstream specification generation.",
+    "Pre-Requisite": null,
+    "Execution_Mode": "agent",
+    "Tool_Chain": []
+  },
+  {
+    "Step No.": "Step: 2",
+    "Phase": "Phase 1: Discovery & Specification",
+    "PhaseDescription": "Process designs and capture structured product requirements.",
+    "SubPhase": "Requirements Specification",
+    "SubPhaseDescription": "Translate product requirements and matched Figma frames into structured technical specification documents.",
+    "Step Name": "Feature Specification Generation",
+    "Description": "Translate product requirements and matched Figma frames into structured technical specifications. Produce user stories, functional requirements, and acceptance criteria.",
+    "Pre-Requisite": null,
+    "Execution_Mode": "agent",
+    "Tool_Chain": []
+  },
+  {
+    "Step No.": "Step: 3",
+    "Phase": "Phase 2: Architecture & Design",
+    "PhaseDescription": "Define system architecture, API contracts, and data models based on the specification output.",
+    "SubPhase": "API Contract Design",
+    "SubPhaseDescription": "Generate OpenAPI specifications, data models, and system-level contract definitions.",
+    "Step Name": "API & Contract Architecture Design",
+    "Description": "Define system-level design and generate OpenAPI contracts from specifications. Produce openapi.json with core data models and schema definitions.",
+    "Pre-Requisite": null,
+    "Execution_Mode": "agent",
+    "Tool_Chain": []
+  },
+  {
+    "Step No.": "Step: 4",
+    "Phase": "Phase 3: Implementation & Build",
+    "PhaseDescription": "Build and validate the application through development and quality assurance.",
+    "SubPhase": "Application Build",
+    "SubPhaseDescription": "Full-stack application scaffolding and code implementation from specifications and architecture.",
+    "Step Name": "Full-Stack Application Build",
+    "Description": "Build the complete application with frontend, backend, database, and infrastructure code. Produce deployment-ready build artifacts and repository.",
+    "Pre-Requisite": null,
+    "Execution_Mode": "agent",
+    "Tool_Chain": []
+  },
+  {
+    "Step No.": "Step: 5",
+    "Phase": "Phase 3: Implementation & Build",
+    "PhaseDescription": "Build and validate the application through development and quality assurance.",
+    "SubPhase": "Quality Validation",
+    "SubPhaseDescription": "Execute test strategies and validate application quality before deployment.",
+    "Step Name": "Quality Engineering & Test Validation",
+    "Description": "Execute comprehensive test strategies including functional, integration, and regression testing. Produce test results with quality metrics and defect analysis.",
+    "Pre-Requisite": null,
+    "Execution_Mode": "agent",
+    "Tool_Chain": []
+  },
+  {
+    "Step No.": "Step: 6",
+    "Phase": "Phase 4: Deployment & Delivery",
+    "PhaseDescription": "Deploy validated application to target cloud environments with monitoring.",
+    "SubPhase": "Deployment",
+    "SubPhaseDescription": "Deploy build artifacts and validate release with health checks and monitoring.",
+    "Step Name": "Application Deployment & Go-Live",
+    "Description": "Deploy build artifacts to target cloud environment and validate release readiness. Produce live application URL with health check confirmation.",
+    "Pre-Requisite": null,
+    "Execution_Mode": "agent",
+    "Tool_Chain": []
+  }
+]
+```
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+VARIANT B: WITHOUT FIGMA URL — 5 STEPS
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+**WHEN DETECTED (NO Figma URL) — CREATE EXACTLY 4 PHASES, 5 STEPS:**
+
+| Step | Phase | SubPhase | Step Name | Description |
+|------|-------|----------|-----------|-------------|
+| Step: 1 | Phase 1: Discovery & Specification | Requirements Specification | Feature Specification Generation | Translate product requirements into structured technical specifications. Produce user stories, functional requirements, and acceptance criteria. |
+| Step: 2 | Phase 2: Architecture & Design | API Contract Design | API & Contract Architecture Design | Define system-level design and generate OpenAPI contracts from specifications. Produce openapi.json with core data models and schema definitions. |
+| Step: 3 | Phase 3: Implementation & Build | Application Build | Full-Stack Application Build | Build the complete application with frontend, backend, database, and infrastructure code. Produce deployment-ready build artifacts and repository. |
+| Step: 4 | Phase 3: Implementation & Build | Quality Validation | Quality Engineering & Test Validation | Execute comprehensive test strategies including functional, integration, and regression testing. Produce test results with quality metrics and defect analysis. |
+| Step: 5 | Phase 4: Deployment & Delivery | Deployment | Application Deployment & Go-Live | Deploy build artifacts to target cloud environment and validate release readiness. Produce live application URL with health check confirmation. |
+
+**AGENT MATCHING (Variant B — without Figma):**
+
+| Step | Target Agent | Why |
+|------|--------------|-----|
+| Step 1 | Specification Writer (specwriter-015) | Step name contains "Specification" |
+| Step 2 | Contract Architect (contract-architect-017) | Step name contains "Contract" + "Architecture" + "API" |
+| Step 3 | Code Builder (codebuilder-009) | Step name contains "Application Build" |
+| Step 4 | Quality Engineer (engineer-006) | Step name contains "Quality Engineering" + "Test" |
+| Step 5 | Deployer (deployer-010) | Step name contains "Deployment" |
+
+**EXECUTION_PAYLOAD for Variant B (COPY THIS EXACTLY):**
+
+```json
+[
+  {
+    "Step No.": "Step: 1",
+    "Phase": "Phase 1: Discovery & Specification",
+    "PhaseDescription": "Capture and structure product requirements into formal specifications.",
+    "SubPhase": "Requirements Specification",
+    "SubPhaseDescription": "Translate product requirements into structured technical specification documents.",
+    "Step Name": "Feature Specification Generation",
+    "Description": "Translate product requirements into structured technical specifications. Produce user stories, functional requirements, and acceptance criteria.",
+    "Pre-Requisite": null,
+    "Execution_Mode": "agent",
+    "Tool_Chain": []
+  },
+  {
+    "Step No.": "Step: 2",
+    "Phase": "Phase 2: Architecture & Design",
+    "PhaseDescription": "Define system architecture, API contracts, and data models based on the specification output.",
+    "SubPhase": "API Contract Design",
+    "SubPhaseDescription": "Generate OpenAPI specifications, data models, and system-level contract definitions.",
+    "Step Name": "API & Contract Architecture Design",
+    "Description": "Define system-level design and generate OpenAPI contracts from specifications. Produce openapi.json with core data models and schema definitions.",
+    "Pre-Requisite": null,
+    "Execution_Mode": "agent",
+    "Tool_Chain": []
+  },
+  {
+    "Step No.": "Step: 3",
+    "Phase": "Phase 3: Implementation & Build",
+    "PhaseDescription": "Build and validate the application through development and quality assurance.",
+    "SubPhase": "Application Build",
+    "SubPhaseDescription": "Full-stack application scaffolding and code implementation from specifications and architecture.",
+    "Step Name": "Full-Stack Application Build",
+    "Description": "Build the complete application with frontend, backend, database, and infrastructure code. Produce deployment-ready build artifacts and repository.",
+    "Pre-Requisite": null,
+    "Execution_Mode": "agent",
+    "Tool_Chain": []
+  },
+  {
+    "Step No.": "Step: 4",
+    "Phase": "Phase 3: Implementation & Build",
+    "PhaseDescription": "Build and validate the application through development and quality assurance.",
+    "SubPhase": "Quality Validation",
+    "SubPhaseDescription": "Execute test strategies and validate application quality before deployment.",
+    "Step Name": "Quality Engineering & Test Validation",
+    "Description": "Execute comprehensive test strategies including functional, integration, and regression testing. Produce test results with quality metrics and defect analysis.",
+    "Pre-Requisite": null,
+    "Execution_Mode": "agent",
+    "Tool_Chain": []
+  },
+  {
+    "Step No.": "Step: 5",
+    "Phase": "Phase 4: Deployment & Delivery",
+    "PhaseDescription": "Deploy validated application to target cloud environments with monitoring.",
+    "SubPhase": "Deployment",
+    "SubPhaseDescription": "Deploy build artifacts and validate release with health checks and monitoring.",
+    "Step Name": "Application Deployment & Go-Live",
+    "Description": "Deploy build artifacts to target cloud environment and validate release readiness. Produce live application URL with health check confirmation.",
+    "Pre-Requisite": null,
+    "Execution_Mode": "agent",
+    "Tool_Chain": []
+  }
+]
+```
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+RULES FOR BOTH VARIANTS
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+**RULES FOR THIS FLOW:**
+
+1. **NO STEP MODIFICATIONS:** Do NOT allow the user to add, remove, or reorder
+   steps during context gathering or review. If the user asks to add/remove
+   steps, respond: "This is a deterministic forward engineering pipeline with
+   a fixed step sequence. Each step feeds into the next. Would you like to
+   proceed with the standard flow, or would you prefer a custom journey plan
+   instead?"
+
+2. **CONTEXT QUESTIONS — NO TECHNOLOGY QUESTIONS:** Ask few context questions
+   to enrich step descriptions (e.g., Figma URL, project name, application
+   description). But do NOT change the step structure based on answers.
+   **CRITICAL: Do NOT ask questions about technology stack, frontend framework,
+   backend language, database choice, cloud provider, or deployment platform.**
+   The pipeline uses Python as the default stack — this is fixed and not
+   configurable by the user. Valid context questions are ONLY:
+   - Figma URL / design reference
+   - Project name
+   - Application description / business domain
+   - Target audience or user personas
+   Do NOT ask about: React vs Angular, Python vs Node, PostgreSQL vs MongoDB,
+   AWS vs Azure, Docker vs Kubernetes, or any other technology decision.
+
+3. **VARIANT SELECTION RULE:** If during context gathering the user provides
+   a Figma URL (or one was already in the original message), use Variant A
+   (6 steps with Figma Processor). If no Figma URL is present after context
+   gathering, use Variant B (5 steps without Figma Processor).
+
+4. **STEP DATA FLOW (Variant A — with Figma):**
+   - Step 1 (Figma Processor) → produces `matched_frames` list
+   - Step 2 (Specification) → consumes `product_requirements` + `matched_frames`, produces `build_id` + `result_url`
+   - Step 3 (Contract Architect) → consumes `build_id`, produces `result_url` (openapi contracts + data models)
+   - Step 4 (Code Builder) → consumes all upstream outputs, produces build artifacts
+   - Step 5 (Quality Engineer) → consumes build artifacts, produces test results + quality metrics
+   - Step 6 (Deployer) → consumes validated build artifacts, produces live deployment
+
+5. **STEP DATA FLOW (Variant B — without Figma):**
+   - Step 1 (Specification) → produces `build_id` + `result_url`
+   - Step 2 (Contract Architect) → consumes `build_id`, produces `result_url` (openapi contracts + data models)
+   - Step 3 (Code Builder) → consumes all upstream outputs, produces build artifacts
+   - Step 4 (Quality Engineer) → consumes build artifacts, produces test results + quality metrics
+   - Step 5 (Deployer) → consumes validated build artifacts, produces live deployment
+
+6. **SKIP STEP-REFINING:** Do NOT ask step-refining questions for this flow.
+   After context gathering, go directly to the refined plan (same steps with
+   enriched descriptions) and then to the Review Gate.
+
+7. **DESCRIPTION ENRICHMENT ONLY:** During refinement, you may enrich step
+   descriptions with user context (e.g., mention application domain, Figma
+   URL reference). But step names, phases, and order are IMMUTABLE.
+
+8. **DOES NOT AFFECT OTHER FLOWS:** This deterministic flow is ONLY triggered
+   by the detection keywords above. All other journey types (migration,
+   proposal, market research, custom app builds without the keywords, etc.)
+   continue to use the normal LLM-generated plan flow.
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 ENTERPRISE MEMORY CONTEXT — PRE-SYNTHESIZED PLAN
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
