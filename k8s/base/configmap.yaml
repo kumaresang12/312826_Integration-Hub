@@ -119,7 +119,7 @@ data:
   AGENT_CARD_ALLOWED_HOSTS: "*"
 
   # Decision API
-  DECISION_API_ENABLED: "false"
+  DECISION_API_ENABLED: "true"
   DECISION_API_URL: "${ENVIRONMENT_URL}/api/security-api"
 
   # Conversation summary
