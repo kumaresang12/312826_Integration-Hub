@@ -2057,7 +2057,7 @@ class JourneyBuilderService:
                 if _ask_skill_name in ("llm_general", "ask_mode") and not _ask_result.has_context:
                     try:
                         from services.resource_enrichment_service import (
-                            enrich_with_tavily_resources,
+                            enrich_with_video_resources,
                             parse_resource_intent,
                             strip_resource_intent,
                         )
@@ -2084,7 +2084,7 @@ class JourneyBuilderService:
 
                         # Strip the marker from the visible content BEFORE
                         # enrichment so it never leaks to the client even if
-                        # the Tavily call fails or returns no videos.
+                        # the web_search call fails or returns no videos.
                         _full = strip_resource_intent(_full)
                         _buffered_formatted = [
                             {"type": "content", "content": _full}
@@ -2094,7 +2094,7 @@ class JourneyBuilderService:
                             _intent_label == "learning"
                             and _enrich_user_query
                         ):
-                            _enriched_full = await enrich_with_tavily_resources(
+                            _enriched_full = await enrich_with_video_resources(
                                 user_query=_enrich_user_query,
                                 llm_content=_full,
                                 tenant_config=tenant_config,
@@ -2107,7 +2107,7 @@ class JourneyBuilderService:
                                     {"type": "content", "content": _full}
                                 ]
                                 logger.info(
-                                    "[ASK_MODE] Response enriched with Tavily resources — %d chars",
+                                    "[ASK_MODE] Response enriched with video resources — %d chars",
                                     len(_full),
                                 )
                         else:

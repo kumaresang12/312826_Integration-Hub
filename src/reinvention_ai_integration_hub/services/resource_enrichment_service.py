@@ -2,7 +2,8 @@
 Resource Enrichment Service
 
 Enriches LLM fallback responses with verified, active YouTube video
-watch URLs by using Tavily search via the existing MCP infrastructure.
+watch URLs by using web_search (parallel.ai) via the existing MCP
+infrastructure.
 
 LLMs hallucinate URLs — they generate plausible-looking links from
 training data that are often dead (404). This service replaces that
@@ -10,9 +11,10 @@ pattern by:
   1. Parsing the ``RESOURCE_INTENT`` marker the LLM appends to every
      fallback reply (see ``parse_resource_intent``)
   2. Stripping any hallucinated YouTube URLs from the LLM response
-  3. Calling ``tavily_search`` via MCPExecutor scoped to youtube.com
-     using the LLM-provided ``search_query`` (falls back to the raw
-     user query only when the marker is missing/empty)
+  3. Calling ``web_search`` via MCPExecutor with site:youtube.com
+     search operators, using the LLM-provided ``search_query``
+     (falls back to the raw user query only when the marker is
+     missing/empty)
   4. Appending up to 3 verified, direct-play YouTube watch URLs
 
 Intent-gating is handled upstream: this service is only invoked when
@@ -172,12 +174,12 @@ def _extract_items_from_list(items: list) -> list[dict]:
     return results
 
 
-def _parse_tavily_results(raw_result: dict) -> list[dict]:
-    """Extract structured results from Tavily MCP response.
+def _parse_web_search_results(raw_result: dict) -> list[dict]:
+    """Extract structured results from web_search (parallel.ai) MCP response.
 
     Returns a list of dicts with keys: title, url, snippet.
     """
-    # Tavily returns data under "workflow" key from MCPExecutor
+    # MCPExecutor returns data under "workflow" key
     workflow = raw_result.get("workflow", raw_result)
 
     if isinstance(workflow, str):
@@ -209,7 +211,7 @@ def _format_resources_section(video_results: list[dict]) -> str:
     return "\n".join(lines)
 
 
-async def enrich_with_tavily_resources(
+async def enrich_with_video_resources(
     user_query: str,
     llm_content: str,
     tenant_config: "TenantConfig",
@@ -225,16 +227,16 @@ async def enrich_with_tavily_resources(
             trivial-query skip check (greetings / single words).
         llm_content: The LLM-generated response (may contain hallucinated URLs).
         tenant_config: Tenant configuration (for LiteLLM proxy URL).
-        timeout: Max seconds to wait for the Tavily search.
+        timeout: Max seconds to wait for the web_search call.
         search_query: Optional LLM-generated YouTube search query, extracted
             from the ``RESOURCE_INTENT`` marker. When provided and non-empty,
-            it replaces ``user_query`` as the Tavily search input, giving
+            it replaces ``user_query`` as the web_search input, giving
             markedly better YouTube results than raw enterprise phrasing.
             Falls back to ``user_query`` when None or empty.
 
     Returns:
         The enriched content with real YouTube watch URLs, or the original
-        content (with hallucinated URLs stripped) if Tavily fails.
+        content (with hallucinated URLs stripped) if web_search fails.
     """
     enabled = os.getenv("ENABLE_RESOURCE_ENRICHMENT", "true").strip().lower()
     if enabled not in ("true", "1", "yes", "on"):
@@ -242,17 +244,17 @@ async def enrich_with_tavily_resources(
         return llm_content
 
     # Prefer the LLM-generated YouTube search query when available.
-    tavily_query = (search_query or "").strip() or user_query
+    video_query = (search_query or "").strip() or user_query
     if search_query:
         logger.info(
             "[RESOURCE_ENRICHMENT] Using LLM search_query for YouTube search: %r "
             "(original user query: %r)",
-            tavily_query, user_query,
+            video_query, user_query,
         )
     else:
         logger.info(
             "[RESOURCE_ENRICHMENT] No LLM search_query — falling back to user query: %r",
-            tavily_query,
+            video_query,
         )
 
     # Strip hallucinated URLs first (safety net)
@@ -271,10 +273,9 @@ async def enrich_with_tavily_resources(
         from core.mcp_connector import MCPConnector
         from core.mcp_executor import MCPExecutor
 
-        # Warm the tool_server_map cache so tavily_search resolves to the
-        # correct MCP server ID (umaptavily).  Without this, the executor
-        # falls back to DEFAULT_MCP_SERVER_ID which is the Method1 server
-        # and returns 403.
+        # Warm the tool_server_map cache so web_search resolves to the
+        # correct MCP server ID (parallel_ai_search).  Without this, the
+        # executor falls back to DEFAULT_MCP_SERVER_ID and returns 403.
         _cache_connector = MCPConnector(
             tenant_config=tenant_config,
             include_mcp_tools=True,
@@ -287,20 +288,23 @@ async def enrich_with_tavily_resources(
             allowed_server_ids=tenant_config.mcp_server_urls,
         )
 
-        # Single video search scoped to youtube.com — uses the LLM-generated
-        # search_query when available (much better YouTube signal), otherwise
-        # falls back to the raw user query. max_results is bumped so enough
-        # survive the playlist/channel filter to yield 3 watchable URLs.
-        # TODO (BACKLOG): Replace "tavily_search" with the parallel.ai MCP tool name
-        # once it is registered in LiteLLM.  MCPExecutor.call() resolves the server
-        # dynamically — only the tool name and its arg schema need to change here.
+        # Single video search scoped to youtube.com via site: operator —
+        # uses the LLM-generated search_query when available (much better
+        # YouTube signal), otherwise falls back to the raw user query.
+        # Multiple queries are issued so enough results survive the
+        # playlist/channel filter to yield 3 watchable URLs.
         try:
             video_raw = await asyncio.wait_for(
-                executor.call("tavily_search", {
-                    "query": tavily_query,
-                    "search_depth": "basic",
-                    "include_domains": ["youtube.com"],
-                    "max_results": 10,
+                executor.call("web_search", {
+                    "objective": (
+                        f"Find the best individual YouTube videos for '{video_query}'. "
+                        "Exclude playlists, channels, and Shorts where possible."
+                    ),
+                    "search_queries": [
+                        f'site:youtube.com/watch "{video_query}"',
+                        f'site:youtube.com/watch {video_query} tutorial',
+                        f'site:youtube.com/watch {video_query} explained'
+                    ],
                 }),
                 timeout=timeout,
             )
@@ -319,19 +323,19 @@ async def enrich_with_tavily_resources(
 
         if not isinstance(video_raw, dict):
             logger.info(
-                "[RESOURCE_ENRICHMENT] Unexpected Tavily response type: %s",
+                "[RESOURCE_ENRICHMENT] Unexpected web_search response type: %s",
                 type(video_raw).__name__,
             )
             return cleaned_content
 
-        all_video = _parse_tavily_results(video_raw)
+        all_video = _parse_web_search_results(video_raw)
         # Keep only direct-play watch URLs — no playlists, no channels.
         video_results = [
             r for r in all_video if _is_watchable_youtube_url(r.get("url", ""))
         ][:_MAX_VIDEO_RESULTS]
 
         logger.info(
-            "[RESOURCE_ENRICHMENT] Tavily returned %d results, %d watchable, keeping top %d",
+            "[RESOURCE_ENRICHMENT] web_search returned %d results, %d watchable, keeping top %d",
             len(all_video), len(video_results), len(video_results),
         )
 
@@ -352,6 +356,6 @@ async def enrich_with_tavily_resources(
 
     except Exception as exc:
         logger.warning(
-            "[RESOURCE_ENRICHMENT] Tavily enrichment failed (non-fatal): %s", exc
+            "[RESOURCE_ENRICHMENT] web_search enrichment failed (non-fatal): %s", exc
         )
         return cleaned_content
