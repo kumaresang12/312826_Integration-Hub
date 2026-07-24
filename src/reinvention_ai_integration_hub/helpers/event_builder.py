@@ -235,7 +235,7 @@ class EventBuilder:
             "type": "event",
             "eventName": "step_lifecycle",
             "eventStatus": event_type.value,
-            "eventMessage": f"step_lifecycle.Step {step_number or step_id or step_name}: {event_type.value}",
+            "eventMessage": f"Step {step_number or step_id or step_name}: {event_type.value}",    
             "data": {k: v for k, v in data.items() if v is not None},
         }
 
