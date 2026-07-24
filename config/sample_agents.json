@@ -4792,15 +4792,15 @@
     "display_name": "Specification Writer",
     "agent_type": "framework",
     "provider": "aws_bedrock",
-    "url": "http://localhost:8012/api/specification",
+    "url": "https://dev01-ih-agents.riai-le.accenture.com/riai/agent/specification/api/specification",
     "protocol_version": "1.0",
     "agent_card": {
       "name": "Specification Writer",
       "description": "Technical Specification Writer specializing in translating product requirements and Figma design summaries into structured technical specifications including user stories, functional requirements, key entities, and success criteria.",
       "provider": "AWS Bedrock",
-      "url": "http://localhost:8012/api/specification",
+      "url": "https://dev01-ih-agents.riai-le.accenture.com/riai/agent/specification/api/specification",
       "version": "1.0.0",
-      "documentationUrl": "http://localhost:8012/docs",
+      "documentationUrl": "https://dev01-ih-agents.riai-le.accenture.com/riai/agent/specification/docs",
       "model": {
         "name": "Claude 3.5 Sonnet",
         "version": "20241022",
@@ -4904,7 +4904,7 @@
       "type": "aws_bedrock",
       "protocol": "http",
       "http_config": {
-        "base_url": "http://localhost:8012",
+        "base_url": "https://dev01-ih-agents.riai-le.accenture.com/riai/agent/specification",
         "endpoints": {
           "execute": {
             "path": "/api/specification"
@@ -5021,15 +5021,15 @@
     "display_name": "Contract Architect",
     "agent_type": "framework",
     "provider": "aws_bedrock",
-    "url": "http://localhost:6000/api/contract",
+    "url": "https://dev01-ih-agents.riai-le.accenture.com/riai/agent/solution-architect/api/contract",
     "protocol_version": "1.0",
     "agent_card": {
       "name": "Contract Architect",
       "description": "API Contract Architect specializing in defining system-level design, generating OpenAPI specifications, and producing core data models and schema definitions from upstream specification outputs.",
       "provider": "AWS Bedrock",
-      "url": "http://localhost:6000/api/contract",
+      "url": "https://dev01-ih-agents.riai-le.accenture.com/riai/agent/solution-architect/api/contract",
       "version": "1.0.0",
-      "documentationUrl": "http://localhost:6000/docs",
+      "documentationUrl": "https://dev01-ih-agents.riai-le.accenture.com/riai/agent/solution-architect/docs",
       "model": {
         "name": "Claude 3.5 Sonnet",
         "version": "20241022",
@@ -5133,7 +5133,7 @@
       "type": "aws_bedrock",
       "protocol": "http",
       "http_config": {
-        "base_url": "http://localhost:6000",
+        "base_url": "https://dev01-ih-agents.riai-le.accenture.com/riai/agent/solution-architect",
         "endpoints": {
           "execute": {
             "path": "/api/contract"
@@ -5230,15 +5230,15 @@
     "display_name": "Figma Processor",
     "agent_type": "framework",
     "provider": "aws_bedrock",
-    "url": "http://localhost:4000/api/process",
+    "url": "https://dev01-ih-agents.riai-le.accenture.com/riai/agent/figma-processor/api/process",
     "protocol_version": "1.0",
     "agent_card": {
       "name": "Figma Processor",
       "description": "Figma Design Processor that analyses Figma design URLs, extracts relevant frames matching the product requirements, and produces a list of matched frame IDs for downstream specification and build agents.",
       "provider": "AWS Bedrock",
-      "url": "http://localhost:4000/api/process",
+      "url": "https://dev01-ih-agents.riai-le.accenture.com/riai/agent/figma-processor/api/process",
       "version": "1.0.0",
-      "documentationUrl": "http://localhost:4000/docs",
+      "documentationUrl": "https://dev01-ih-agents.riai-le.accenture.com/riai/agent/figma-processor/docs",
       "model": {
         "name": "Claude 3.5 Sonnet",
         "version": "20241022",
@@ -5322,7 +5322,7 @@
       "type": "aws_bedrock",
       "protocol": "http",
       "http_config": {
-        "base_url": "http://localhost:4000",
+        "base_url": "https://dev01-ih-agents.riai-le.accenture.com/riai/agent/figma-processor",
         "endpoints": {
           "execute": {
             "path": "/api/process"
