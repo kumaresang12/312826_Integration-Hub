@@ -131,7 +131,7 @@ data:
   GENWIZ_SEARCH_URL: "https://qpp-reinvention.genwizardai.com/api/v2/acnopenai/search"
   GENWIZ_AUTH_URL: "https://cui-reinvention.genwizardai.com/atr-gateway/identity-management/api/v1/auth/token"
 
-  # Conversation summary
+  # Conversation summary flag
   IH_LOCAL_CONV_SUMMARY: "false"
 
   MINIO_ENDPOINT: "${MINIO_ENDPOINT}"
