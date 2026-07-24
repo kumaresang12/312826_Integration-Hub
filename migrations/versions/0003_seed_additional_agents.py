@@ -650,7 +650,13 @@ ADDITIONAL_AGENTS_JSON = """
 ]
 """
 
-ADDITIONAL_AGENTS: list[dict[str, object]] = json.loads(ADDITIONAL_AGENTS_JSON)
+try:
+    ADDITIONAL_AGENTS: list[dict[str, object]] = json.loads(ADDITIONAL_AGENTS_JSON)
+except json.JSONDecodeError as exc:
+    raise RuntimeError(
+        "Invalid embedded JSON in 0003_seed_additional_agents.py for ADDITIONAL_AGENTS_JSON "
+        f"at line {exc.lineno}, column {exc.colno}: {exc.msg}"
+    ) from exc
 
 CODEBUILDER_009_INPUT_SCHEMA = {
     "product_requirements": {
