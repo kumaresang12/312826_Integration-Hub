@@ -183,7 +183,7 @@ ADDITIONAL_AGENTS_JSON = """
                 "matched_frames": {
                     "type": "string",
                     "required": false,
-                    "description": "JSON array of Figma frame_ids from the Figma Processor Agent, e.g. '[\"11877:1234\", \"11877:5678\"]'. Defaults to empty array when not provided."
+                    "description": "JSON array of Figma frame_ids from the Figma Processor Agent, e.g. ['11877:1234', '11877:5678']. Defaults to empty array when not provided."
                 }
             },
             "output_schema": {
