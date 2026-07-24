@@ -2017,7 +2017,7 @@
       "type": "aws_bedrock",
       "protocol": "http",
       "http_config": {
-        "base_url": "http://localhost:8000",
+        "base_url": "https://dev01-ih-agents.riai-le.accenture.com/riai/agent/builder",
         "endpoints": {
           "execute": {
             "path": "/api/build"
@@ -2278,7 +2278,7 @@
       "type": "aws_bedrock",
       "protocol": "http",
       "http_config": {
-        "base_url": "http://localhost:8111",
+        "base_url": "https://dev01-ih-agents.riai-le.accenture.com/riai/agent/deployer",
         "endpoints": {
           "execute": {
             "path": "/api/deploy"
