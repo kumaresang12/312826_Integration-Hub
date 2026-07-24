@@ -19,14 +19,77 @@
       "enterprise_memory": {
         "base_url": "${GENWIZ_SEARCH_URL}",
         "tenant_id": "emtenant1",
-        "classification_context": "ticket_data",
-        "genwiz_retrieval": true,
-        "genwiz_auth_token_url": "${GENWIZ_AUTH_URL}",
-        "genwiz_auth_username_env_var": "GENWIZ_USERNAME",
-        "genwiz_auth_password_env_var": "GENWIZ_PASSWORD",
+        "classification_context": "ticket_data_new",
         "similarity_percentage": 0,
         "chunk_limit": 5,
         "timeout": 120
+      },
+      "auth": {
+        "type": "credential_token",
+        "token_url": "${GENWIZ_AUTH_URL}",
+        "method": "POST",
+        "body": {
+          "username": "${env:GENWIZ_USERNAME}",
+          "password": "${env:GENWIZ_PASSWORD}"
+        },
+        "token_path": "token",
+        "expiry_path": "expirationDate",
+        "expiry_format": "%d-%m-%YT%H:%M:%SZ",
+        "expiry_buffer_seconds": 60,
+        "inject_header": "apiToken",
+        "inject_template": "{token}"
+      },
+      "request": {
+        "method": "POST",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "question": "{search_query}",
+          "index": "{classification_context}"
+        }
+      },
+      "response": {
+        "results_path": "result",
+        "item": {
+          "text": {
+            "paths": [
+              "$"
+            ]
+          },
+          "similarity": {
+            "paths": [
+              "$"
+            ],
+            "default": 100,
+            "transforms": [
+              {
+                "op": "regex_extract",
+                "pattern": "\\(Confidence:(\\d+)%\\)",
+                "group": 1,
+                "default": 100
+              },
+              {
+                "op": "to_int",
+                "default": 100
+              }
+            ]
+          }
+        },
+        "llm_response": {
+          "paths": [
+            "result[0]",
+            "[0]"
+          ],
+          "transforms": [
+            {
+              "op": "regex_strip",
+              "pattern": "\\n?Source:[^\\n]*\\(Confidence:\\d+%\\)\\s*$",
+              "replacement": ""
+            }
+          ],
+          "include_in_llm": true
+        }
       }
     },
     {
@@ -48,6 +111,83 @@
         "chunk_limit": 20,
         "timeout": 60,
         "method_one_retrieval": true
+      },
+      "auth": {
+        "type": "bearer_passthrough",
+        "inject_header": "authorization",
+        "inject_template": "Bearer {token}"
+      },
+      "request": {
+        "method": "POST",
+        "path": "/v1/retrieval",
+        "headers": {
+          "Content-Type": "application/json",
+          "Accept": "application/json",
+          "tenant-id": "{tenant_id}",
+          "classification-context": "{classification_context}",
+          "language": "{language}",
+          "x-productCaller": "{product_caller}",
+          "x-transactionId": "{transaction_id}",
+          "trace-id": "{trace_id}"
+        },
+        "body": {
+          "search_query": "{search_query}",
+          "chunk_limit": "{chunk_limit}",
+          "filter_criteria": {
+            "similarity_percentage": "{similarity_percentage}"
+          },
+          "method_one_retrieval": true,
+          "ingestion_id": "{ingestion_id}",
+          "source_id": "{source_id}"
+        },
+        "omit_if_empty": [
+          "ingestion_id",
+          "source_id"
+        ]
+      },
+      "response": {
+        "results_path": "chunks",
+        "item": {
+          "text": {
+            "paths": [
+              "chunk_text",
+              "text",
+              "content"
+            ]
+          },
+          "similarity": {
+            "paths": [
+              "similarity_percentage",
+              "cosine_similarity"
+            ]
+          },
+          "id": {
+            "paths": [
+              "chunk_id",
+              "id"
+            ]
+          }
+        },
+        "total_results": {
+          "paths": [
+            "total_results"
+          ]
+        },
+        "llm_response": {
+          "paths": [
+            "llm_response"
+          ]
+        },
+        "selected_sa": {
+          "paths": [
+            "selected_sa"
+          ]
+        },
+        "sa_plan": {
+          "paths": [
+            "sa_plan"
+          ]
+        }
       }
     },
     {
@@ -66,6 +206,193 @@
         "chunk_limit": 20,
         "timeout": 60,
         "arc_retrieval": true
+      },
+      "auth": {
+        "type": "bearer_passthrough",
+        "inject_header": "authorization",
+        "inject_template": "Bearer {token}"
+      },
+      "request": {
+        "method": "POST",
+        "path": "/v1/retrieval",
+        "headers": {
+          "Content-Type": "application/json",
+          "Accept": "application/json",
+          "tenant-id": "{tenant_id}",
+          "classification-context": "{classification_context}",
+          "language": "{language}",
+          "x-productCaller": "{product_caller}",
+          "x-transactionId": "{transaction_id}",
+          "trace-id": "{trace_id}"
+        },
+        "body": {
+          "search_query": "{search_query}",
+          "chunk_limit": "{chunk_limit}",
+          "filter_criteria": {
+            "similarity_percentage": "{similarity_percentage}"
+          },
+          "arc_retrieval": true,
+          "ingestion_id": "{ingestion_id}",
+          "source_id": "{source_id}"
+        },
+        "omit_if_empty": [
+          "ingestion_id",
+          "source_id"
+        ]
+      },
+      "response": {
+        "results_path": "chunks",
+        "item": {
+          "text": {
+            "paths": [
+              "chunk_text",
+              "text",
+              "content"
+            ]
+          },
+          "similarity": {
+            "paths": [
+              "similarity_percentage",
+              "cosine_similarity"
+            ]
+          },
+          "id": {
+            "paths": [
+              "chunk_id",
+              "id"
+            ]
+          }
+        },
+        "total_results": {
+          "paths": [
+            "total_results"
+          ]
+        },
+        "llm_response": {
+          "paths": [
+            "llm_response"
+          ],
+          "include_in_llm": true
+        },
+        "entities": {
+          "path": "entities",
+          "name": {
+            "paths": [
+              "companion_data.name",
+              "slug"
+            ]
+          },
+          "entity_type": {
+            "paths": [
+              "entity_type"
+            ]
+          },
+          "slug": {
+            "paths": [
+              "slug"
+            ]
+          },
+          "confidence": {
+            "paths": [
+              "confidence"
+            ]
+          },
+          "summary": {
+            "paths": [
+              "companion_summary"
+            ]
+          },
+          "components": [
+            {
+              "mode": "map_object",
+              "source_path": "companion_data.catalog_links",
+              "output_type": "link",
+              "value_field": "url",
+              "label_field": "label",
+              "key_type_field": "link_type",
+              "key_type_map": {
+                "direct_links": "direct"
+              },
+              "field_map": {
+                "url": "url",
+                "label": "label"
+              }
+            },
+            {
+              "mode": "static_link",
+              "source_path": "companion_data.deep_link",
+              "output_type": "link",
+              "value_field": "url",
+              "static_fields": {
+                "label": "View in Console",
+                "link_type": "deep_link"
+              }
+            },
+            {
+              "mode": "array_map",
+              "source_path": "companion_data.assets",
+              "filter_field": "is_featured",
+              "nested_path": "catalog_links",
+              "asset_name_field": "name",
+              "asset_name_target": "asset",
+              "output_type": "link",
+              "value_field": "url",
+              "label_field": "label",
+              "key_type_field": "link_type",
+              "key_type_map": {
+                "direct_links": "direct"
+              },
+              "field_map": {
+                "url": "url",
+                "label": "label"
+              }
+            },
+            {
+              "mode": "split_contacts",
+              "source_path": "companion_data.contacts.owner",
+              "output_type": "contact",
+              "value_field": "email",
+              "static_fields": {
+                "role": "owner"
+              }
+            },
+            {
+              "mode": "split_contacts",
+              "source_path": "companion_data.contacts.poc",
+              "split": ";",
+              "output_type": "contact",
+              "value_field": "email",
+              "static_fields": {
+                "role": "poc"
+              }
+            },
+            {
+              "mode": "split_contacts",
+              "source_path": "companion_data.contacts.sponsor",
+              "output_type": "contact",
+              "value_field": "email",
+              "static_fields": {
+                "role": "sponsor"
+              }
+            },
+            {
+              "mode": "array_map",
+              "source_path": "companion_data.client_stories",
+              "output_type": "client_story",
+              "field_map": {
+                "title": "title",
+                "description": "description",
+                "url": "url"
+              }
+            },
+            {
+              "mode": "scalar",
+              "source_path": "companion_data.description.short_description",
+              "output_type": "description",
+              "value_field": "text"
+            }
+          ]
+        }
       }
     },
     {
@@ -84,6 +411,193 @@
         "chunk_limit": 20,
         "timeout": 60,
         "arc_retrieval": true
+      },
+      "auth": {
+        "type": "bearer_passthrough",
+        "inject_header": "authorization",
+        "inject_template": "Bearer {token}"
+      },
+      "request": {
+        "method": "POST",
+        "path": "/v1/retrieval",
+        "headers": {
+          "Content-Type": "application/json",
+          "Accept": "application/json",
+          "tenant-id": "{tenant_id}",
+          "classification-context": "{classification_context}",
+          "language": "{language}",
+          "x-productCaller": "{product_caller}",
+          "x-transactionId": "{transaction_id}",
+          "trace-id": "{trace_id}"
+        },
+        "body": {
+          "search_query": "{search_query}",
+          "chunk_limit": "{chunk_limit}",
+          "filter_criteria": {
+            "similarity_percentage": "{similarity_percentage}"
+          },
+          "arc_retrieval": true,
+          "ingestion_id": "{ingestion_id}",
+          "source_id": "{source_id}"
+        },
+        "omit_if_empty": [
+          "ingestion_id",
+          "source_id"
+        ]
+      },
+      "response": {
+        "results_path": "chunks",
+        "item": {
+          "text": {
+            "paths": [
+              "chunk_text",
+              "text",
+              "content"
+            ]
+          },
+          "similarity": {
+            "paths": [
+              "similarity_percentage",
+              "cosine_similarity"
+            ]
+          },
+          "id": {
+            "paths": [
+              "chunk_id",
+              "id"
+            ]
+          }
+        },
+        "total_results": {
+          "paths": [
+            "total_results"
+          ]
+        },
+        "llm_response": {
+          "paths": [
+            "llm_response"
+          ],
+          "include_in_llm": true
+        },
+        "entities": {
+          "path": "entities",
+          "name": {
+            "paths": [
+              "companion_data.name",
+              "slug"
+            ]
+          },
+          "entity_type": {
+            "paths": [
+              "entity_type"
+            ]
+          },
+          "slug": {
+            "paths": [
+              "slug"
+            ]
+          },
+          "confidence": {
+            "paths": [
+              "confidence"
+            ]
+          },
+          "summary": {
+            "paths": [
+              "companion_summary"
+            ]
+          },
+          "components": [
+            {
+              "mode": "map_object",
+              "source_path": "companion_data.catalog_links",
+              "output_type": "link",
+              "value_field": "url",
+              "label_field": "label",
+              "key_type_field": "link_type",
+              "key_type_map": {
+                "direct_links": "direct"
+              },
+              "field_map": {
+                "url": "url",
+                "label": "label"
+              }
+            },
+            {
+              "mode": "static_link",
+              "source_path": "companion_data.deep_link",
+              "output_type": "link",
+              "value_field": "url",
+              "static_fields": {
+                "label": "View in Console",
+                "link_type": "deep_link"
+              }
+            },
+            {
+              "mode": "array_map",
+              "source_path": "companion_data.assets",
+              "filter_field": "is_featured",
+              "nested_path": "catalog_links",
+              "asset_name_field": "name",
+              "asset_name_target": "asset",
+              "output_type": "link",
+              "value_field": "url",
+              "label_field": "label",
+              "key_type_field": "link_type",
+              "key_type_map": {
+                "direct_links": "direct"
+              },
+              "field_map": {
+                "url": "url",
+                "label": "label"
+              }
+            },
+            {
+              "mode": "split_contacts",
+              "source_path": "companion_data.contacts.owner",
+              "output_type": "contact",
+              "value_field": "email",
+              "static_fields": {
+                "role": "owner"
+              }
+            },
+            {
+              "mode": "split_contacts",
+              "source_path": "companion_data.contacts.poc",
+              "split": ";",
+              "output_type": "contact",
+              "value_field": "email",
+              "static_fields": {
+                "role": "poc"
+              }
+            },
+            {
+              "mode": "split_contacts",
+              "source_path": "companion_data.contacts.sponsor",
+              "output_type": "contact",
+              "value_field": "email",
+              "static_fields": {
+                "role": "sponsor"
+              }
+            },
+            {
+              "mode": "array_map",
+              "source_path": "companion_data.client_stories",
+              "output_type": "client_story",
+              "field_map": {
+                "title": "title",
+                "description": "description",
+                "url": "url"
+              }
+            },
+            {
+              "mode": "scalar",
+              "source_path": "companion_data.description.short_description",
+              "output_type": "description",
+              "value_field": "text"
+            }
+          ]
+        }
       }
     },
     {
@@ -102,6 +616,72 @@
         "similarity_percentage": 15,
         "chunk_limit": 20,
         "timeout": 30
+      },
+      "auth": {
+        "type": "bearer_passthrough",
+        "inject_header": "authorization",
+        "inject_template": "Bearer {token}"
+      },
+      "request": {
+        "method": "POST",
+        "path": "/v1/retrieval",
+        "headers": {
+          "Content-Type": "application/json",
+          "Accept": "application/json",
+          "tenant-id": "{tenant_id}",
+          "classification-context": "{classification_context}",
+          "language": "{language}",
+          "x-productCaller": "{product_caller}",
+          "x-transactionId": "{transaction_id}",
+          "trace-id": "{trace_id}"
+        },
+        "body": {
+          "search_query": "{search_query}",
+          "chunk_limit": "{chunk_limit}",
+          "filter_criteria": {
+            "similarity_percentage": "{similarity_percentage}"
+          },
+          "ingestion_id": "{ingestion_id}",
+          "source_id": "{source_id}"
+        },
+        "omit_if_empty": [
+          "ingestion_id",
+          "source_id"
+        ]
+      },
+      "response": {
+        "results_path": "chunks",
+        "item": {
+          "text": {
+            "paths": [
+              "chunk_text",
+              "text",
+              "content"
+            ]
+          },
+          "similarity": {
+            "paths": [
+              "similarity_percentage",
+              "cosine_similarity"
+            ]
+          },
+          "id": {
+            "paths": [
+              "chunk_id",
+              "id"
+            ]
+          }
+        },
+        "total_results": {
+          "paths": [
+            "total_results"
+          ]
+        },
+        "llm_response": {
+          "paths": [
+            "llm_response"
+          ]
+        }
       }
     }
   ],

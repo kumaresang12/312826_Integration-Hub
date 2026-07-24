@@ -221,5 +221,97 @@ def test_loader_db_mode_uses_explicit_tenant(monkeypatch):
     assert seen["t"] == "othertenant"
 
 
+def test_db_loads_declarative_descriptor_columns(monkeypatch):
+    """auth_config/request_config/response_config columns become a declarative source."""
+    settings = SimpleNamespace(
+        enabled=True,
+        retrieval_strategy="priority",
+        max_context_chars=30000,
+        fallback_to_llm_only=True,
+        retrieval_triggers=None,
+        project_context=None,
+        chat_context=None,
+    )
+    sources = [
+        SimpleNamespace(
+            name="genwizard",
+            enabled=True,
+            ask_mode=True,
+            priority=1,
+            requires_synthesis=False,
+            event_source="GENWIZARD",
+            applicable_phases=None,
+            enterprise_memory={
+                "base_url": "https://gw.example",
+                "tenant_id": "emtenant1",
+                "classification_context": "ticket_data",
+            },
+            auth_config={
+                "type": "credential_token",
+                "token_url": "https://gw.example/auth",
+                "body": {"username": "${env:GENWIZ_USERNAME}", "password": "${env:GENWIZ_PASSWORD}"},
+                "token_path": "token",
+                "inject_header": "apiToken",
+                "inject_template": "{token}",
+            },
+            request_config={
+                "method": "POST",
+                "body": {"question": "{search_query}", "index": "{classification_context}"},
+            },
+            response_config={
+                "results_path": "result",
+                "item": {"text": {"paths": ["$"]}},
+            },
+        ),
+    ]
+    _patch_session(monkeypatch, settings, sources)
+
+    config = cbs._load_config_from_db("ihtenant1")
+    src = config.context_sources[0]
+
+    assert src.is_declarative is True
+    assert src.auth.type == "credential_token"
+    assert src.request.body["index"] == "{classification_context}"
+    assert src.response.results_path == "result"
+    # Secret markers are NOT resolved at load time (colon form escapes the ${VAR} regex).
+    assert src.auth.body["username"] == "${env:GENWIZ_USERNAME}"
+
+
+def test_db_source_without_descriptor_columns_is_legacy(monkeypatch):
+    """A source lacking the new columns stays non-declarative (legacy path)."""
+    settings = SimpleNamespace(
+        enabled=True,
+        retrieval_strategy="priority",
+        max_context_chars=30000,
+        fallback_to_llm_only=True,
+        retrieval_triggers=None,
+        project_context=None,
+        chat_context=None,
+    )
+    sources = [
+        SimpleNamespace(
+            name="method1",
+            enabled=True,
+            ask_mode=False,
+            priority=1,
+            requires_synthesis=False,
+            event_source=None,
+            applicable_phases=None,
+            enterprise_memory={
+                "base_url": "https://em.example",
+                "tenant_id": "emtenant1",
+                "classification_context": "method1",
+            },
+            auth_config=None,
+            request_config=None,
+            response_config=None,
+        ),
+    ]
+    _patch_session(monkeypatch, settings, sources)
+
+    config = cbs._load_config_from_db("ihtenant1")
+    assert config.context_sources[0].is_declarative is False
+
+
 if __name__ == "__main__":
     sys.exit(pytest.main([__file__, "-v"]))

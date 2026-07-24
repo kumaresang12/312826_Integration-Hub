@@ -205,6 +205,9 @@ class ContextBuilderSourceTable(Base):
     requires_synthesis = Column(Boolean, default=False, nullable=False)
     applicable_phases = Column(ARRAY(Text), nullable=True)  # Journey phases
     enterprise_memory = Column(JSONB, nullable=False)  # EM connection descriptor
+    auth_config = Column(JSONB, nullable=True)  # Declarative auth descriptor
+    request_config = Column(JSONB, nullable=True)  # Declarative request descriptor
+    response_config = Column(JSONB, nullable=True)  # Declarative response mapping
     created_at = Column(DateTime, default=func.now())
     updated_at = Column(DateTime, default=func.now(), onupdate=func.now())
 

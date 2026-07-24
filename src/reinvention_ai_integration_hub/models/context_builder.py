@@ -112,22 +112,276 @@ class EnterpriseMemorySourceConfig(BaseModel):
         default=False,
         description="When True, the EM API is called with arc_retrieval=true to enable ARC entity resolution (companion_summary + companion_data).",
     )
-    genwiz_retrieval: bool = Field(
-        default=False,
-        description="When True, calls the Genwizard ACN OpenAI search endpoint instead of Enterprise Memory.",
+
+
+# ---------------------------------------------------------------------------
+# Declarative connector descriptors — auth / request / response
+# ---------------------------------------------------------------------------
+#
+# These three objects make a context source fully config-driven: a brand-new
+# source can be added by describing HOW to authenticate, HOW to build the HTTP
+# request, and HOW to read the arbitrary JSON response into the normalised
+# ``RetrievedContext`` shape — with NO code change.
+#
+# Secrets: credential values are NEVER stored in config or DB. Use the
+# ``${env:VAR_NAME}`` marker (note the ``env:`` prefix) inside auth bodies /
+# static header values — it is left untouched by the config-load ``${VAR}``
+# interpolation and resolved at request time from the process environment.
+
+
+class TransformSpec(BaseModel):
+    """A single transformation applied to an extracted scalar value.
+
+    Supported ``op`` values (all pure, no ``eval``):
+      - ``regex_extract`` — return capture ``group`` of ``pattern`` (or ``default``).
+      - ``regex_strip``   — remove every match of ``pattern`` (replace with ``replacement``).
+      - ``split``         — split on ``delimiter`` → list of trimmed non-empty parts.
+      - ``to_int`` / ``to_float`` — numeric coercion (falls back to ``default``).
+      - ``multiply``      — multiply a number by ``factor``.
+      - ``strip`` / ``lower`` / ``upper`` — string normalisation.
+    """
+
+    op: str = Field(..., description="Transform operator name.")
+    pattern: str | None = Field(default=None, description="Regex for regex_* ops.")
+    group: int = Field(default=1, description="Capture group index for regex_extract.")
+    replacement: str = Field(default="", description="Replacement for regex_strip.")
+    delimiter: str | None = Field(default=None, description="Delimiter for split.")
+    factor: float | None = Field(default=None, description="Multiplier for multiply.")
+    default: Any = Field(default=None, description="Fallback when the op yields nothing.")
+
+
+class FieldMap(BaseModel):
+    """Resolve one output value from candidate source paths / constant + transforms.
+
+    ``paths`` are tried in order; the first non-empty result wins. Path syntax is
+    a lightweight dotted form supporting a single ``[]`` array wildcard and ``$``
+    for the current root (see ``services.connector.path_utils``).
+    """
+
+    paths: list[str] = Field(
+        default_factory=list,
+        description="Ordered candidate paths; first non-empty wins.",
     )
-    genwiz_auth_token_url: str | None = Field(
+    const: Any = Field(
         default=None,
-        description="Genwizard authentication endpoint URL (POST username/password to obtain apiToken).",
+        description="Static value used when no paths are given / all empty.",
     )
-    genwiz_auth_username_env_var: str = Field(
-        default="GENWIZ_USERNAME",
-        description="Name of the environment variable holding the Genwiz username credential.",
+    default: Any = Field(default=None, description="Value when nothing resolves.")
+    transforms: list[TransformSpec] = Field(
+        default_factory=list,
+        description="Ordered transforms applied to the resolved value.",
     )
-    genwiz_auth_password_env_var: str = Field(
-        default="GENWIZ_PASSWORD",
-        description="Name of the environment variable holding the Genwiz password credential.",
+    include_in_llm: bool = Field(
+        default=False,
+        description=(
+            "Ask-mode only: when true, this response field's resolved value is "
+            "added to the LLM context. Set on any response FieldMap "
+            "(llm_response, selected_sa, sa_plan, total_results, …)."
+        ),
     )
+    include_in_metadata: bool = Field(
+        default=False,
+        description=(
+            "Ask-mode only: when true, this response field's resolved value is "
+            "surfaced under the ``ask_mode_context`` SSE event's ``data.metadata``."
+        ),
+    )
+
+
+class ComponentRule(BaseModel):
+    """Declarative rule that extracts typed Canvas components from an entity.
+
+    ``mode`` selects a generic, reusable extraction primitive; every path and
+    output field is config so a differently-shaped source reuses the same code:
+      - ``map_object``     — iterate a dict (e.g. ``catalog_links``); list values
+                             become one component each, scalar string values
+                             become a single link. Key humanised into ``label``.
+      - ``array_map``      — iterate a list (e.g. ``client_stories``, featured
+                             ``assets[].catalog_links``) mapping item fields.
+      - ``split_contacts`` — read a scalar (optionally ``split`` on a delimiter)
+                             into one component per value.
+      - ``static_link``    — a single component from a scalar path (e.g. ``deep_link``).
+      - ``scalar``         — a single component from one field (e.g. description).
+    """
+
+    mode: str = Field(..., description="Extraction primitive name.")
+    source_path: str = Field(default="", description="Dotted path into the entity.")
+    output_type: str = Field(default="", description="component['type'] value emitted.")
+    field_map: dict[str, str] = Field(
+        default_factory=dict,
+        description="output_field -> item path (array_map / map_object item shape).",
+    )
+    static_fields: dict[str, Any] = Field(
+        default_factory=dict,
+        description="Constant fields merged into every emitted component.",
+    )
+    key_type_field: str | None = Field(
+        default=None,
+        description="map_object: output field to receive the (remapped) dict key.",
+    )
+    key_type_map: dict[str, str] = Field(
+        default_factory=dict,
+        description="map_object: remap raw dict key -> value (e.g. direct_links->direct).",
+    )
+    label_field: str | None = Field(
+        default=None,
+        description="map_object: output field to receive the humanised key label.",
+    )
+    value_field: str | None = Field(
+        default=None,
+        description="map_object/split_contacts/static_link: field for the scalar value/url.",
+    )
+    item_label_field: str | None = Field(
+        default=None,
+        description="map_object: item path used as label when list values are objects.",
+    )
+    split: str | None = Field(
+        default=None, description="split_contacts: delimiter to split the scalar on."
+    )
+    filter_field: str | None = Field(
+        default=None,
+        description="array_map: only include items where this item field is truthy.",
+    )
+    nested_path: str | None = Field(
+        default=None,
+        description="array_map: dive into this path on each item before mapping (assets->catalog_links).",
+    )
+    asset_name_field: str | None = Field(
+        default=None,
+        description="array_map: item path whose value tags each nested component (asset name).",
+    )
+    asset_name_target: str | None = Field(
+        default=None,
+        description="array_map: output field to receive the asset name tag.",
+    )
+
+
+class EntityMap(BaseModel):
+    """How to read an array of rich 'entities' (e.g. ARC) into normalised dicts."""
+
+    path: str = Field(default="entities", description="Path to the entities array.")
+    entity_type: FieldMap | None = None
+    slug: FieldMap | None = None
+    name: FieldMap | None = None
+    confidence: FieldMap | None = None
+    summary: FieldMap | None = None
+    components: list[ComponentRule] = Field(
+        default_factory=list,
+        description="Ordered rules flattening companion data into Canvas components.",
+    )
+
+
+class ResponseItemMap(BaseModel):
+    """How each element of the results array becomes a normalised chunk dict."""
+
+    text: FieldMap | None = None
+    similarity: FieldMap | None = None
+    id: FieldMap | None = None
+    extra: dict[str, FieldMap] = Field(
+        default_factory=dict,
+        description="Additional chunk fields keyed by output name.",
+    )
+
+
+class ResponseConfig(BaseModel):
+    """Fully declarative mapping of an arbitrary JSON response -> RetrievedContext."""
+
+    results_path: str = Field(
+        default="chunks",
+        description="Path to the results array. '$' = response root array.",
+    )
+    item: ResponseItemMap = Field(default_factory=ResponseItemMap)
+    total_results: FieldMap | None = None
+    llm_response: FieldMap | None = None
+    selected_sa: FieldMap | None = None
+    sa_plan: FieldMap | None = None
+    entities: EntityMap | None = None
+
+
+class AuthConfig(BaseModel):
+    """Declarative authentication descriptor for a source.
+
+    ``type`` selects a generic auth mechanism; all endpoints, field paths and
+    credential env-var references are config:
+      - ``none``               — no auth header.
+      - ``token_exchange``     — Keycloak OBO exchange of the caller's subject
+                                 token for an ``audience``-scoped bearer (EM).
+      - ``credential_token``   — POST credentials to ``token_url`` and read a
+                                 token from ``token_path`` (Genwiz apiToken).
+      - ``bearer_passthrough`` — inject the caller's subject token directly.
+      - ``static_header``      — a fixed header (value may be ``${env:VAR}``).
+    """
+
+    type: str = Field(default="none", description="Auth mechanism name.")
+    # --- token_exchange (OBO) ---
+    audience: str | None = Field(
+        default=None, description="Keycloak audience for OBO token exchange."
+    )
+    # --- credential_token ---
+    token_url: str | None = Field(default=None, description="Token endpoint URL.")
+    method: str = Field(default="POST", description="HTTP method for the token call.")
+    body: dict[str, Any] = Field(
+        default_factory=dict,
+        description="Token request body; values may use ${env:VAR}.",
+    )
+    headers: dict[str, str] = Field(
+        default_factory=dict, description="Static headers for the token call."
+    )
+    token_path: str = Field(
+        default="token", description="Path to the token in the token response."
+    )
+    expiry_path: str | None = Field(
+        default=None, description="Path to the expiry value in the token response."
+    )
+    expiry_format: str | None = Field(
+        default=None, description="strptime format for a string expiry value."
+    )
+    expiry_buffer_seconds: int = Field(
+        default=60, description="Safety buffer subtracted from token expiry."
+    )
+    timeout: int = Field(default=30, description="Token call timeout (seconds).")
+    # --- injection into the main request ---
+    inject_header: str | None = Field(
+        default=None,
+        description="Header the resolved token is injected into (e.g. authorization, apiToken).",
+    )
+    inject_template: str = Field(
+        default="{token}",
+        description="Template for the injected header value (e.g. 'Bearer {token}').",
+    )
+    # --- static_header ---
+    static_header_name: str | None = Field(default=None)
+    static_header_value: str | None = Field(
+        default=None, description="Static header value; may use ${env:VAR}."
+    )
+
+
+class RequestConfig(BaseModel):
+    """Declarative HTTP request descriptor.
+
+    Header/body string values are templates resolved from the retrieval context
+    variables (``search_query``, ``tenant_id``, ``classification_context``,
+    ``chunk_limit``, ``similarity_percentage``, ``language``, ``product_caller``,
+    ``transaction_id``, ``trace_id``, ``ingestion_id``, ``source_id``, ``base_url``).
+    A value that is exactly one placeholder (e.g. ``"{chunk_limit}"``) keeps the
+    variable's native type; non-placeholder literals (e.g. ``true``) pass through.
+    """
+
+    method: str = Field(default="POST", description="HTTP method.")
+    url: str = Field(
+        default="",
+        description="Full URL template. When empty, base_url + path is used.",
+    )
+    path: str = Field(
+        default="", description="Path appended to base_url when url is empty."
+    )
+    headers: dict[str, Any] = Field(default_factory=dict)
+    body: dict[str, Any] = Field(default_factory=dict)
+    omit_if_empty: list[str] = Field(
+        default_factory=list,
+        description="Top-level body keys dropped when their resolved value is empty.",
+    )
+    timeout: int | None = Field(default=None, description="Request timeout (seconds).")
 
 
 # ---------------------------------------------------------------------------
@@ -196,6 +450,33 @@ class ContextSourceConfig(BaseModel):
         ),
     )
     enterprise_memory: EnterpriseMemorySourceConfig
+
+    # --- Declarative connector descriptors (config-driven, no code change) ---
+    # When ``response`` (and optionally ``auth``/``request``) is present the
+    # Context Builder retrieves via the generic DeclarativeRetriever engine
+    # instead of the legacy hard-coded EM/Genwiz branches. ``enterprise_memory``
+    # is retained as the connection defaults (base_url, tenant_id, timeouts…)
+    # and as the fallback path for sources not yet migrated.
+    auth: AuthConfig | None = Field(
+        default=None,
+        description="Declarative auth descriptor. When None, legacy auth is used.",
+    )
+    request: RequestConfig | None = Field(
+        default=None,
+        description="Declarative HTTP request descriptor. When None, legacy request is used.",
+    )
+    response: ResponseConfig | None = Field(
+        default=None,
+        description=(
+            "Declarative response mapping. When present the source is served by "
+            "the generic connector engine (fully config-driven)."
+        ),
+    )
+
+    @property
+    def is_declarative(self) -> bool:
+        """True when this source should be served by the declarative engine."""
+        return self.response is not None
 
     model_config = {"populate_by_name": True}
 
@@ -576,6 +857,11 @@ class RetrievedContext(BaseModel):
     selected_sa: str | None = None
     sa_plan: list[dict[str, Any]] = Field(default_factory=list)
     method_one_retrieval: bool = False
+    # Config-flagged response fields (ResponseConfig.fields) routed by flag:
+    #   llm_fields      -> appended to the ask-mode LLM context
+    #   metadata_fields -> surfaced in the ask_mode_context SSE event metadata
+    llm_fields: dict[str, Any] = Field(default_factory=dict)
+    metadata_fields: dict[str, Any] = Field(default_factory=dict)
 
 
 class ContextBuildResult(BaseModel):
@@ -610,3 +896,6 @@ class AskModeResult(BaseModel):
     # Event source label resolved from the source config (e.g. 'SAP', 'ARC').
     # Used by the caller to emit the correct eventSource in the journey_source SSE event.
     resolved_event_source: str | None = None
+    # Config-flagged response fields (include_in_metadata=True) aggregated across
+    # sources. Surfaced under the ask_mode_context SSE event's data.metadata.
+    metadata_fields: dict[str, Any] = Field(default_factory=dict)

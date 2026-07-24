@@ -1938,6 +1938,7 @@ class JourneyBuilderService:
                         "total_chunks": _ask_result.total_chunks,
                         "entities": _ask_result.entities,
                         "selected_skill": _ask_skill_name,
+                        "metadata": _ask_result.metadata_fields,
                     },
                 }
 
@@ -2140,6 +2141,7 @@ class JourneyBuilderService:
                         "total_chunks": _ask_result.total_chunks,
                         "entities": _ask_result.entities,
                         "selected_skill": _ask_skill_name,
+                        "metadata": _ask_result.metadata_fields,
                     },
                 }
 

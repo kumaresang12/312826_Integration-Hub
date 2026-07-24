@@ -27,7 +27,7 @@ import uuid
 from collections import OrderedDict
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import TYPE_CHECKING, Optional
+from typing import TYPE_CHECKING, Any, Optional
 from urllib.parse import urlparse
 
 import aiohttp
@@ -50,6 +50,7 @@ if TYPE_CHECKING:
     from models.chat_completion import ChatMessage
     from models.planning import Workflow
     from models.tenant_config import TenantConfig
+    from services.connector.declarative_retriever import DeclarativeRetriever
 
 logger = logging.getLogger(__name__)
 
@@ -222,6 +223,15 @@ def _load_config_from_db(tenant_id: str) -> ContextBuilderConfig:
                 source["event_source"] = row.event_source
             if row.applicable_phases:
                 source["applicable_phases"] = list(row.applicable_phases)
+            auth_config = getattr(row, "auth_config", None)
+            request_config = getattr(row, "request_config", None)
+            response_config = getattr(row, "response_config", None)
+            if auth_config:
+                source["auth"] = auth_config
+            if request_config:
+                source["request"] = request_config
+            if response_config:
+                source["response"] = response_config
             context_sources.append(source)
 
         data: dict = {
@@ -489,10 +499,11 @@ class ContextBuilderService:
         # Shared aiohttp session reused across synthesis LLM calls (avoids
         # per-call TCP handshake overhead).
         self._aiohttp_session: aiohttp.ClientSession | None = None
-        # Genwiz token cache: maps auth_token_url -> (token, expires_at_epoch).
-        # Tokens are re-fetched automatically when expired (60s safety buffer).
-        self._genwiz_token_cache: dict[str, tuple[str, float]] = {}
-        self._genwiz_token_lock = asyncio.Lock()
+        # Generic config-driven connector. Serves any source that declares a
+        # ``response`` mapping (fully config-driven auth/request/response) so a
+        # new source needs no code change. Held once so its auth token cache
+        # persists across retrievals.
+        self._declarative_retriever: "DeclarativeRetriever | None" = None
 
     async def _get_aiohttp_session(self) -> aiohttp.ClientSession:
         """Return the shared aiohttp session, creating it lazily if needed."""
@@ -504,6 +515,15 @@ class ContextBuilderService:
     @property
     def config(self) -> ContextBuilderConfig:
         return self._config
+
+    @property
+    def declarative_retriever(self) -> "DeclarativeRetriever":
+        """Lazily construct the shared config-driven connector."""
+        if self._declarative_retriever is None:
+            from services.connector.declarative_retriever import DeclarativeRetriever
+
+            self._declarative_retriever = DeclarativeRetriever()
+        return self._declarative_retriever
 
     def reload_config(self) -> None:
         """Hot-reload configuration from the active backing store."""
@@ -915,6 +935,7 @@ class ContextBuilderService:
         total_chunks = 0
         source_names: list[str] = []
         all_raw_entities: list[dict] = []
+        combined_metadata: dict[str, Any] = {}
 
         parts: list[str] = ["[ASK MODE CONTEXT START]"]
         char_budget = self._config.max_context_chars
@@ -931,6 +952,10 @@ class ContextBuilderService:
             )
             parts.append(source_header)
             chars_used += len(source_header)
+
+            # Config-flagged response fields surfaced in the SSE event metadata.
+            if result.metadata_fields:
+                combined_metadata.update(result.metadata_fields)
 
             # --- Method1: use the synthesized LLM response as primary context ---
             if result.method_one_retrieval and result.llm_response:
@@ -1046,6 +1071,22 @@ class ContextBuilderService:
 
             parts.append(f"--- End Source: {result.source_name} ---")
 
+            # Config-flagged response fields shared with the LLM (include_in_llm).
+            # Deduped against content already rendered for this source, so flagging
+            # a field that is already part of the context (e.g. llm_response) is a
+            # harmless no-op, while genuinely new fields are appended.
+            if result.llm_fields and chars_used < char_budget:
+                _rendered = "\n".join(parts)
+                for _fk, _fv in result.llm_fields.items():
+                    if chars_used >= char_budget:
+                        break
+                    _fv_str = str(_fv).strip()
+                    if not _fv_str or _fv_str in _rendered:
+                        continue
+                    _line = f"{_fk}: {_fv_str}"
+                    parts.append(_line)
+                    chars_used += len(_line)
+
         parts.append("[ASK MODE CONTEXT END]")
         formatted = "\n\n".join(parts)
 
@@ -1094,6 +1135,7 @@ class ContextBuilderService:
             entities=normalized_entities,
             resolved_skill=_resolved_skill,
             resolved_event_source=_resolved_event_source,
+            metadata_fields=combined_metadata,
         )
 
     # -- conversational message detection ------------------------------------
@@ -1291,18 +1333,32 @@ class ContextBuilderService:
 
     @classmethod
     def _normalize_entities(cls, raw_entities: list[dict]) -> list[dict]:
-        """Return a normalized entity list suitable for the ask_mode_context SSE event."""
+        """Return a normalized entity list suitable for the ask_mode_context SSE event.
+
+        Declarative sources (config-driven) already carry a ``components`` list
+        produced by the connector's response mapper — it is used as-is. Legacy
+        sources fall back to the hard-coded ``_normalize_entity_components``.
+        """
         normalized: list[dict] = []
         for entity in raw_entities:
             cd = entity.get("companion_data") or {}
-            name = cd.get("name") or entity.get("slug", "")
+            name = entity.get("name") or cd.get("name") or entity.get("slug", "")
+            components = (
+                entity["components"]
+                if isinstance(entity.get("components"), list)
+                else cls._normalize_entity_components(entity)
+            )
+            try:
+                confidence = round(float(entity.get("confidence", 0) or 0), 2)
+            except (TypeError, ValueError):
+                confidence = 0.0
             normalized.append(
                 {
                     "entity_type": entity.get("entity_type", ""),
                     "slug": entity.get("slug", ""),
                     "name": name,
-                    "confidence": round(float(entity.get("confidence", 0)), 2),
-                    "components": cls._normalize_entity_components(entity),
+                    "confidence": confidence,
+                    "components": components,
                 }
             )
         return normalized
@@ -2458,237 +2514,6 @@ class ContextBuilderService:
 
     # -- single-source retrieval ---------------------------------------------
 
-    # -- Genwizard ACN OpenAI retrieval helpers -----------------------------
-
-    async def _genwiz_fetch_token(
-        self,
-        auth_token_url: str,
-        username_env_var: str,
-        password_env_var: str,
-    ) -> str:
-        """Fetch a fresh Genwiz apiToken from the auth endpoint.
-
-        Credentials are read from environment variables at call time and
-        never stored.  The returned token is cached by the caller.
-        """
-        username = os.environ.get(username_env_var, "")
-        password = os.environ.get(password_env_var, "")
-        if not username or not password:
-            raise RuntimeError(
-                f"[GENWIZ] Credentials not set — expected env vars "
-                f"{username_env_var!r} and {password_env_var!r}."
-            )
-        payload = {"username": username, "password": password}
-        logger.info("[GENWIZ] Fetching token from %s", auth_token_url)
-        async with aiohttp.ClientSession() as session:
-            async with session.post(
-                auth_token_url,
-                json=payload,
-                headers={"Content-Type": "application/json"},
-                allow_redirects=True,
-                timeout=aiohttp.ClientTimeout(total=30),
-            ) as resp:
-                if resp.status != 200:
-                    body = await resp.text()
-                    raise RuntimeError(
-                        f"[GENWIZ] Auth API returned HTTP {resp.status}: {body[:300]}"
-                    )
-                data = await resp.json()
-
-        raw_token = data.get("token")
-        if not raw_token:
-            raise RuntimeError(
-                f"[GENWIZ] Auth response missing 'token' field: {str(data)[:200]}"
-            )
-        expiration_str = data.get("expirationDate", "")
-        try:
-            # Format: DD-MM-YYYYTHH:MM:SSZ  (day-first, Z suffix = UTC)
-            expiry_dt = datetime.strptime(expiration_str, "%d-%m-%YT%H:%M:%SZ").replace(
-                tzinfo=timezone.utc
-            )
-            expires_at = expiry_dt.timestamp() - 60  # 60 s safety buffer
-        except (ValueError, TypeError):
-            logger.warning(
-                "[GENWIZ] Could not parse expirationDate %r — using 50-min TTL fallback",
-                expiration_str,
-            )
-            expires_at = time.time() + 3000  # 50 min fallback TTL
-
-        self._genwiz_token_cache[auth_token_url] = (raw_token, expires_at)
-        logger.info(
-            "[GENWIZ] Token fetched and cached (expires ~%s UTC)",
-            datetime.fromtimestamp(expires_at, tz=timezone.utc).isoformat(),
-        )
-        return raw_token
-
-    async def _genwiz_get_token(self, em: "EnterpriseMemorySourceConfig") -> str:
-        """Return a valid Genwiz apiToken, re-fetching if expired."""
-        auth_url = em.genwiz_auth_token_url
-        if not auth_url:
-            raise RuntimeError(
-                "[GENWIZ] genwiz_auth_token_url is not configured for this source."
-            )
-        cached = self._genwiz_token_cache.get(auth_url)
-        if cached:
-            token, expires_at = cached
-            if time.time() < expires_at:
-                return token
-        async with self._genwiz_token_lock:
-            # Double-check after acquiring lock (another coroutine may have refreshed)
-            cached = self._genwiz_token_cache.get(auth_url)
-            if cached:
-                token, expires_at = cached
-                if time.time() < expires_at:
-                    return token
-            return await self._genwiz_fetch_token(
-                auth_url,
-                em.genwiz_auth_username_env_var,
-                em.genwiz_auth_password_env_var,
-            )
-
-    _GENWIZ_CONFIDENCE_RE = re.compile(r"\(Confidence:(\d+)%\)", re.IGNORECASE)
-    # Matches the trailing "Source:XXX (Confidence:N%)" annotation the Genwiz API
-    # appends to every result — including valid responses where the data came from
-    # a live DB query rather than a stored document (Source:None, Confidence:0%).
-    # Stripping it prevents false knowledge-gap detection.
-    _GENWIZ_SOURCE_SUFFIX_RE = re.compile(
-        r"\n?Source:[^\n]*\(Confidence:\d+%\)\s*$", re.IGNORECASE
-    )
-
-    async def _retrieve_from_genwiz(
-        self,
-        source: "ContextSourceConfig",
-        search_query: str,
-    ) -> "RetrievedContext":
-        """Call the Genwizard ACN OpenAI search endpoint.
-
-        Endpoint: POST {em.base_url}
-        Auth: apiToken header obtained via username/password token exchange.
-        Request: { "question": search_query, "index": em.classification_context }
-        Response: { "result": [...], "followup_questions": [...], "filter_suggestions": {...} }
-
-        The ``result`` array items are mapped to the standard chunk format so
-        the rest of the context builder pipeline (formatting, gap detection,
-        similarity checks) works without modification.
-        """
-        em = source.enterprise_memory
-        try:
-            api_token = await self._genwiz_get_token(em)
-        except Exception as exc:
-            logger.error("[GENWIZ] Token acquisition failed for '%s': %s", source.name, exc)
-            return RetrievedContext(
-                source_name=source.name,
-                classification_context=em.classification_context,
-                search_query=search_query,
-                error=str(exc),
-            )
-
-        url = em.base_url
-        payload = {"question": search_query, "index": em.classification_context}
-        headers = {
-            "Content-Type": "application/json",
-            "apiToken": api_token,
-        }
-        logger.info(
-            "[GENWIZ] Calling search API — url=%s, index=%s, query=%s",
-            url,
-            em.classification_context,
-            search_query[:300],
-        )
-        try:
-            async with aiohttp.ClientSession() as session:
-                async with session.post(
-                    url,
-                    json=payload,
-                    headers=headers,
-                    allow_redirects=True,
-                    timeout=aiohttp.ClientTimeout(total=em.timeout),
-                ) as resp:
-                    if resp.status != 200:
-                        body = await resp.text()
-                        logger.error(
-                            "[GENWIZ] Search API error for '%s': %d — %s",
-                            source.name,
-                            resp.status,
-                            body[:300],
-                        )
-                        return RetrievedContext(
-                            source_name=source.name,
-                            classification_context=em.classification_context,
-                            search_query=search_query,
-                            error=f"HTTP {resp.status}",
-                        )
-                    data = await resp.json()
-
-            # The API has been observed to return two shapes:
-            #   1. {"result": [...], "followup_questions": [...], ...}
-            #   2. [...]  (a bare JSON array of result strings)
-            # Handle both so a schema change on the provider side doesn't
-            # crash the whole retrieval pipeline.
-            if isinstance(data, list):
-                results: list[str] = data
-            elif isinstance(data, dict):
-                results = data.get("result", [])
-            else:
-                results = [str(data)]
-            if not isinstance(results, list):
-                results = [str(results)]
-
-            chunks: list[dict] = []
-            for item in results:
-                text = str(item)
-                match = self._GENWIZ_CONFIDENCE_RE.search(text)
-                confidence = int(match.group(1)) if match else 100
-                chunks.append({"chunk_text": text, "similarity_percentage": confidence})
-
-            # Strip the trailing "Source:XXX (Confidence:N%)" annotation before
-            # using the first result as llm_response.  The API always appends this
-            # suffix — even for valid, substantive answers (Confidence:0% means the
-            # data came from a DB lookup, NOT that the answer is a knowledge gap).
-            # After stripping, an empty or blank response signals a real gap.
-            first_result_clean: str | None = None
-            if results:
-                first_result_clean = self._GENWIZ_SOURCE_SUFFIX_RE.sub("", results[0]).strip()
-                if not first_result_clean:
-                    first_result_clean = None  # triggers gap path
-
-            logger.info(
-                "[GENWIZ] '%s' returned %d result(s), llm_response_len=%s",
-                source.name,
-                len(chunks),
-                len(first_result_clean) if first_result_clean else 0,
-            )
-            return RetrievedContext(
-                source_name=source.name,
-                classification_context=em.classification_context,
-                chunks=chunks,
-                total_results=len(chunks),
-                search_query=search_query,
-                llm_response=first_result_clean,
-            )
-
-        except asyncio.TimeoutError:
-            logger.error("[GENWIZ] Timeout calling search API for '%s'", source.name)
-            return RetrievedContext(
-                source_name=source.name,
-                classification_context=em.classification_context,
-                search_query=search_query,
-                error="timeout",
-            )
-        except Exception as exc:
-            logger.error(
-                "[GENWIZ] Error calling search API for '%s': %s",
-                source.name,
-                exc,
-                exc_info=True,
-            )
-            return RetrievedContext(
-                source_name=source.name,
-                classification_context=em.classification_context,
-                search_query=search_query,
-                error=str(exc),
-            )
-
     # -- Enterprise Memory retrieval ----------------------------------------
 
     async def _retrieve_from_source(
@@ -2711,10 +2536,28 @@ class ContextBuilderService:
         """
         em = source.enterprise_memory
 
-        # Genwiz ACN OpenAI search — completely different endpoint and auth;
-        # short-circuit before the standard EM path.
-        if em.genwiz_retrieval:
-            return await self._retrieve_from_genwiz(source, search_query)
+        # Fully config-driven path: when the source declares a ``response``
+        # mapping it is served by the generic connector engine (declarative
+        # auth + request + response). Adding a new source requires no code
+        # change — only config. Legacy branches below remain for sources not
+        # yet migrated to the declarative schema.
+        #
+        # ``token`` here is the EM bearer already produced by the upstream
+        # ``_exchange_token`` (OBO / EM_STATIC_TOKEN). It is forwarded as the
+        # subject token so a source using ``bearer_passthrough`` injects it
+        # directly, while a self-contained source (e.g. Genwiz credential_token)
+        # ignores it and mints its own token.
+        if source.is_declarative:
+            return await self.declarative_retriever.retrieve(
+                source,
+                search_query=search_query,
+                subject_token=token,
+                transaction_id=transaction_id,
+                product_caller=product_caller,
+                trace_id=trace_id,
+                ingestion_id=ingestion_id,
+                source_id=source_id,
+            )
 
         url = f"{em.base_url.rstrip('/')}/v1/retrieval"
 
@@ -3968,11 +3811,38 @@ Steps to follow:
 # ---------------------------------------------------------------------------
 
 _instance: ContextBuilderService | None = None
+_instance_loaded_at: float = 0.0
+
+# How long the in-memory config is trusted before the singleton hot-reloads it
+# from the active backing store (file in mock mode, Postgres otherwise).
+# Defaults to 15 minutes; override with CONTEXT_BUILDER_CACHE_TTL_SECONDS.
+# Set to 0 (or negative) to disable TTL and keep the process-lifetime cache.
+_CACHE_TTL_SECONDS: float = float(
+    os.getenv("CONTEXT_BUILDER_CACHE_TTL_SECONDS", "900")
+)
 
 
 def get_context_builder_service() -> ContextBuilderService:
-    """Get or create the singleton ContextBuilderService instance."""
-    global _instance
+    """Get or create the singleton ContextBuilderService instance.
+
+    The underlying Context Builder config is cached in memory. When
+    ``CONTEXT_BUILDER_CACHE_TTL_SECONDS`` (default 900s / 15 min) has elapsed
+    since the last load, the config is hot-reloaded from the backing store on
+    the next access so edits are picked up without a process restart.
+    """
+    global _instance, _instance_loaded_at
+    now = time.monotonic()
     if _instance is None:
         _instance = ContextBuilderService()
+        _instance_loaded_at = now
+        return _instance
+
+    if _CACHE_TTL_SECONDS > 0 and (now - _instance_loaded_at) >= _CACHE_TTL_SECONDS:
+        try:
+            _instance.reload_config()
+        except Exception as exc:  # noqa: BLE001 — keep serving the cached config
+            logger.warning(
+                "[CONTEXT_BUILDER] TTL reload failed, keeping cached config: %s", exc
+            )
+        _instance_loaded_at = now
     return _instance
