@@ -53,8 +53,11 @@ call below and run plain ``python -m cognee.api.client``.
 
 from __future__ import annotations
 
+import asyncio
 import contextvars
+import importlib
 import os
+import random
 import runpy
 import sys
 from pathlib import Path
@@ -743,9 +746,17 @@ def _apply_litellm_dimensions_patch() -> None:
         "yes",
         "on",
     )
+    # Opt-out: keep the `dimensions` kwarg so the proxy honours a reduced
+    # width (e.g. Azure text-embedding-3-large @ 1024 for apples-to-apples
+    # vs Titan @ 1024). Default stays "strip" because some proxy/Azure
+    # deployments 400 on the dimensions/embedding_types params. Titan v2
+    # already defaults to 1024, so it does NOT need this flag.
+    _keep_dimensions = os.getenv(
+        "COGNEE_EMBED_KEEP_DIMENSIONS", ""
+    ).strip().lower() in ("1", "true", "yes", "on")
 
     async def _patched_aembedding(*args: Any, **kwargs: Any) -> Any:
-        if "dimensions" in kwargs:
+        if not _keep_dimensions and "dimensions" in kwargs:
             kwargs.pop("dimensions", None)
         if _embed_debug:
             # Log the EXACT payload that reaches the proxy (post dimensions
@@ -775,9 +786,16 @@ def _apply_litellm_dimensions_patch() -> None:
     _patched_aembedding.__wrapped__ = _original_aembedding  # type: ignore[attr-defined]
 
     litellm.aembedding = _patched_aembedding
-    print(
-        "[run_upstream_cognee] applied dimensions-strip patch on litellm.aembedding"
-    )
+    if _keep_dimensions:
+        print(
+            "[run_upstream_cognee] dimensions-strip patch installed in "
+            "KEEP mode (COGNEE_EMBED_KEEP_DIMENSIONS=true) — `dimensions` "
+            "is forwarded to the proxy (e.g. Azure @1024)"
+        )
+    else:
+        print(
+            "[run_upstream_cognee] applied dimensions-strip patch on litellm.aembedding"
+        )
 
 
 def _apply_cohere_embedding_truncation_patch() -> None:
@@ -2979,6 +2997,1375 @@ def _apply_audio_loader_patch() -> None:
     )
 
 
+def _apply_stage_timing_patch() -> None:
+    """Log per-stage wall-clock timing for the cognify pipeline.
+
+    Purely observational: it wraps the coroutine stage functions captured by
+    each ``Task`` so we can see where a cognify run actually spends its time —
+    LLM graph extraction vs. embedding + graph write vs. chunk/classify — without
+    changing any behavior or results.
+
+    Emits one line per stage invocation (logger ``cognee.stage_timing``)::
+
+        [stage-timing] stage=extract_graph_and_summarize call=182.4s
+            cumulative=182.4s max=182.4s calls=1 embed_cumulative=21.3s
+
+    ``cumulative``/``max`` sum across the concurrently-processed documents, so
+    ``max`` approximates the critical-path contribution of that stage. Embedding
+    time is accumulated separately (by wrapping ``LiteLLMEmbeddingEngine.embed_text``)
+    so the ``add_data_points`` bucket can be split:
+    ``graph_write+store  ≈  add_data_points_cumulative − embed_cumulative``.
+
+    Disable with ``COGNEE_STAGE_TIMING=false``.
+    """
+    import time
+    import inspect
+    import logging
+    import threading as _threading
+
+    if os.environ.get("COGNEE_STAGE_TIMING", "true").strip().lower() in ("0", "false", "no", "off"):
+        print("[run_upstream_cognee] stage-timing disabled via COGNEE_STAGE_TIMING")
+        return
+
+    try:
+        from cognee.modules.pipelines.tasks.task import Task
+    except ImportError:
+        print(
+            "[run_upstream_cognee] Task not importable — stage-timing patch skipped",
+            file=sys.stderr,
+        )
+        return
+
+    if getattr(Task, "_stage_timing_patched", False):
+        return
+
+    logger = logging.getLogger("cognee.stage_timing")
+
+    # Cognify pipeline stages worth timing (all plain async coroutines in 1.1.x).
+    _TIMED_STAGES = {
+        "classify_documents",
+        "extract_chunks_from_documents",
+        "extract_graph_and_summarize",          # LLM entity/relationship extraction
+        "add_data_points",                      # embed (Milvus) + graph write (Neptune)
+        "extract_events_and_timestamps",        # temporal pipeline
+        "extract_knowledge_graph_from_events",  # temporal pipeline
+    }
+
+    _lock = _threading.Lock()
+    _totals: dict[str, dict[str, float]] = {}
+
+    def _record(name: str, dt: float) -> dict[str, float]:
+        with _lock:
+            slot = _totals.setdefault(name, {"total": 0.0, "calls": 0.0, "max": 0.0})
+            slot["total"] += dt
+            slot["calls"] += 1.0
+            if dt > slot["max"]:
+                slot["max"] = dt
+            return dict(slot)
+
+    _original_init = Task.__init__
+
+    def _timing_init(self, *args, **kwargs):
+        _original_init(self, *args, **kwargs)
+        exe = getattr(self, "executable", None)
+        name = getattr(exe, "__name__", None)
+        if (
+            name in _TIMED_STAGES
+            and asyncio.iscoroutinefunction(exe)
+            and not getattr(exe, "_stage_timed", False)
+        ):
+            async def _timed(*a, __orig=exe, __name=name, **kw):
+                t0 = time.perf_counter()
+                try:
+                    return await __orig(*a, **kw)
+                finally:
+                    dt = time.perf_counter() - t0
+                    slot = _record(__name, dt)
+                    embed_cumulative = _totals.get("_embed", {}).get("total", 0.0)
+                    logger.info(
+                        "[stage-timing] stage=%s call=%.2fs cumulative=%.2fs "
+                        "max=%.2fs calls=%d embed_cumulative=%.2fs",
+                        __name, dt, slot["total"], slot["max"],
+                        int(slot["calls"]), embed_cumulative,
+                    )
+
+            _timed._stage_timed = True  # type: ignore[attr-defined]
+            _timed.__name__ = name
+            _timed.__wrapped__ = exe  # type: ignore[attr-defined]
+            self.executable = _timed
+            # executable is still a coroutine function → keep the coroutine path
+            self._execute_method = self.execute_coroutine
+        elif (
+            name in _TIMED_STAGES
+            and inspect.isasyncgenfunction(exe)
+            and not getattr(exe, "_stage_timed", False)
+        ):
+            # Async-generator stages (e.g. extract_chunks_from_documents =
+            # document parse + chunk). Sum ONLY the time spent *producing* each
+            # item inside the generator (the span of each __anext__), so the
+            # downstream consumer's time between yields is excluded — this gives
+            # a clean parse+chunk wall-clock instead of end-to-end drain time.
+            async def _timed_gen(*a, __orig=exe, __name=name, **kw):
+                agen = __orig(*a, **kw)
+                gen_time = 0.0
+                try:
+                    while True:
+                        t0 = time.perf_counter()
+                        try:
+                            item = await agen.__anext__()
+                        except StopAsyncIteration:
+                            break
+                        gen_time += time.perf_counter() - t0
+                        yield item
+                finally:
+                    slot = _record(__name, gen_time)
+                    embed_cumulative = _totals.get("_embed", {}).get("total", 0.0)
+                    logger.info(
+                        "[stage-timing] stage=%s call=%.2fs cumulative=%.2fs "
+                        "max=%.2fs calls=%d embed_cumulative=%.2fs "
+                        "(in-generator parse+chunk time)",
+                        __name, gen_time, slot["total"], slot["max"],
+                        int(slot["calls"]), embed_cumulative,
+                    )
+
+            _timed_gen._stage_timed = True  # type: ignore[attr-defined]
+            _timed_gen.__name__ = name
+            _timed_gen.__wrapped__ = exe  # type: ignore[attr-defined]
+            self.executable = _timed_gen
+            # executable is still an async-generator function → keep that path
+            self._execute_method = self.execute_async_generator
+
+    Task.__init__ = _timing_init
+    Task._stage_timing_patched = True  # type: ignore[attr-defined]
+
+    # Accumulate embedding time so add_data_points can be split into
+    # embed vs. graph-write. Wrap the (already fully-patched) embed_text.
+    try:
+        from cognee.infrastructure.databases.vector.embeddings.LiteLLMEmbeddingEngine import (
+            LiteLLMEmbeddingEngine,
+        )
+
+        if not getattr(LiteLLMEmbeddingEngine, "_stage_timing_embed_patched", False):
+            _orig_embed = LiteLLMEmbeddingEngine.embed_text
+
+            async def _timed_embed(self, *a, __orig=_orig_embed, **kw):
+                t0 = time.perf_counter()
+                try:
+                    return await __orig(self, *a, **kw)
+                finally:
+                    _record("_embed", time.perf_counter() - t0)
+
+            _timed_embed.__wrapped__ = _orig_embed  # type: ignore[attr-defined]
+            LiteLLMEmbeddingEngine.embed_text = _timed_embed  # type: ignore[method-assign]
+            LiteLLMEmbeddingEngine._stage_timing_embed_patched = True  # type: ignore[attr-defined]
+    except Exception as exc:  # observability only — never fail startup
+        print(
+            f"[run_upstream_cognee] stage-timing embed hook skipped: {exc}",
+            file=sys.stderr,
+        )
+
+    print(
+        "[run_upstream_cognee] patched stage-timing: per-stage cognify wall-clock "
+        "logging enabled (logger 'cognee.stage_timing'; disable via COGNEE_STAGE_TIMING=false)"
+    )
+
+
+def _apply_summary_fast_model_patch() -> None:
+    """Route cognify *summarization* through the fast LLM model.
+
+    ``extract_graph_and_summarize`` runs two LLM workloads per chunk concurrently:
+    graph extraction (entities + relationships) and text summarization. Both go
+    through ``LLMGateway.acreate_structured_output`` → ``get_llm_client()``, which
+    always uses the main ``LLM_MODEL`` (e.g. Sonnet). Relationship extraction needs
+    that accuracy; per-chunk summaries are far more tolerant of a smaller model.
+
+    This patch points ONLY the summarization call (``summarize_text`` →
+    ``extract_summary``) at ``FAST_LLM_MODEL`` (e.g. Haiku), leaving graph
+    extraction on the main model. It builds a dedicated fast client via the
+    existing client factory/cache (no global-config mutation — extraction and
+    summarization run concurrently in the same event loop, so mutating the shared
+    LLMConfig would corrupt the parallel extraction call).
+
+    Controls:
+      * ``FAST_LLM_MODEL``            — model to use (required; no-op if unset).
+      * ``COGNEE_SUMMARY_USE_FAST_MODEL`` — set false/0/no to disable (default on).
+
+    Safe: any failure falls back to the original summarization path.
+    """
+    import logging
+
+    if os.environ.get("COGNEE_SUMMARY_USE_FAST_MODEL", "true").strip().lower() in (
+        "0", "false", "no", "off",
+    ):
+        print("[run_upstream_cognee] summary-fast-model disabled via COGNEE_SUMMARY_USE_FAST_MODEL")
+        return
+
+    fast_model = os.environ.get("FAST_LLM_MODEL", "").strip()
+    if not fast_model:
+        print(
+            "[run_upstream_cognee] FAST_LLM_MODEL not set — summarization stays on "
+            "LLM_MODEL (summary-fast-model patch skipped)"
+        )
+        return
+
+    try:
+        # NB: use import_module, NOT ``import a.b.summarize_text as m``.
+        # cognee/tasks/summarization/__init__.py re-exports the *function*
+        # ``summarize_text`` (``from .summarize_text import summarize_text``),
+        # which shadows the submodule attribute of the same name. The ``import
+        # ... as`` form then binds to the function, giving
+        # "'function' object has no attribute 'extract_summary'".
+        # import_module returns the real module object from sys.modules.
+        _summarize_mod = importlib.import_module("cognee.tasks.summarization.summarize_text")
+        from cognee.infrastructure.llm import get_llm_config
+        from cognee.infrastructure.llm.prompts import read_query_prompt
+        from cognee.infrastructure.llm.structured_output_framework.litellm_instructor.llm.get_llm_client import (
+            _build_llm_client_cache_key,
+            _get_llm_client_cached,
+        )
+        from cognee.infrastructure.llm.utils import get_model_max_completion_tokens
+    except ImportError as exc:
+        print(
+            f"[run_upstream_cognee] summary-fast-model patch skipped (import): {exc}",
+            file=sys.stderr,
+        )
+        return
+
+    if getattr(_summarize_mod, "_summary_fast_model_patched", False):
+        return
+
+    if not hasattr(_summarize_mod, "extract_summary"):
+        print(
+            "[run_upstream_cognee] summary-fast-model patch skipped: "
+            "summarize_text module has no 'extract_summary' symbol",
+            file=sys.stderr,
+        )
+        return
+
+    logger = logging.getLogger("cognee.stage_timing")
+    _original_extract_summary = _summarize_mod.extract_summary
+
+    def _build_fast_client():
+        """Build (and cache) an LLM adapter bound to FAST_LLM_MODEL.
+
+        Reuses the same provider / endpoint / api key / llm_args as the main
+        client — only the model string changes. Uses the factory's own cache so
+        we don't rebuild an adapter on every chunk.
+        """
+        cfg = get_llm_config()
+        mmct = get_model_max_completion_tokens(fast_model)
+        user_max = cfg.llm_max_completion_tokens
+        max_tokens = min(mmct, user_max) if mmct is not None else user_max
+        # Copy (not mutate) the shared config with only the model overridden.
+        fast_cfg = cfg.model_copy(update={"llm_model": fast_model})
+        cache_key = _build_llm_client_cache_key(fast_cfg, max_tokens)
+        return _get_llm_client_cached(cache_key)
+
+    async def _patched_extract_summary(content, response_model):
+        try:
+            client = _build_fast_client()
+            system_prompt = read_query_prompt("summarize_content.txt") or ""
+            return await client.acreate_structured_output(content, system_prompt, response_model)
+        except Exception as exc:  # never break the pipeline over a summary
+            logger.warning(
+                "[summary-fast-model] fast summarization failed (%s); "
+                "falling back to main LLM_MODEL",
+                exc,
+            )
+            return await _original_extract_summary(content, response_model)
+
+    _patched_extract_summary.__wrapped__ = _original_extract_summary  # type: ignore[attr-defined]
+    _summarize_mod.extract_summary = _patched_extract_summary
+    _summarize_mod._summary_fast_model_patched = True  # type: ignore[attr-defined]
+
+    print(
+        f"[run_upstream_cognee] patched summarization LLM: summaries now use "
+        f"FAST_LLM_MODEL='{fast_model}' (graph extraction stays on LLM_MODEL; "
+        f"disable via COGNEE_SUMMARY_USE_FAST_MODEL=false)"
+    )
+
+
+def _apply_substage_timing_patch() -> None:
+    """Decompose ``extract_graph_and_summarize`` into its internal sub-steps.
+
+    ``_apply_stage_timing_patch`` times the whole stage as one opaque bucket.
+    This patch breaks that bucket into the concrete work cognee does per chunk,
+    so we can see exactly where the LLM stage burns its time::
+
+        extract_graph_and_summarize            (asyncio.gather of two branches)
+          ├─ graph_branch          = extract_graph_from_data
+          │    ├─ relationship_extraction = extract_content_graph      (LLM/chunk)
+          │    ├─ existing_edge_lookup    = retrieve_existing_edges     (graph reads)
+          │    ├─ graph_expansion         = expand_with_nodes_and_edges (entity build)
+          │    └─ graph_integrate         = integrate_chunk_graphs
+          └─ summary_branch        = summarize_text                     (LLM/chunk)
+
+    Combined with the stage-timing line for ``extract_chunks_from_documents``
+    (parse + chunk) this gives an end-to-end per-step breakdown.
+
+    Purely observational. It wraps module-*global* names at their call-site
+    module, so cognee's bare-name calls (``extract_content_graph(...)`` etc.)
+    pick up the timed wrapper without touching behavior or results.
+
+    Emits (logger ``cognee.stage_timing``)::
+
+        [substage-timing] step=relationship_extraction call=6.12s
+            cumulative=41.0s max=9.30s calls=7
+
+    ``cumulative`` sums across chunks (gathered concurrently); ``max`` is the
+    slowest single chunk (≈ that step's critical-path contribution); ``calls``
+    is how many chunks/invocations were seen.
+
+    Disable with ``COGNEE_STAGE_TIMING=false`` (shared master switch) or
+    ``COGNEE_SUBSTAGE_TIMING=false`` (this patch only).
+    """
+    import time
+    import inspect
+    import logging
+    import threading as _threading
+
+    if os.environ.get("COGNEE_STAGE_TIMING", "true").strip().lower() in ("0", "false", "no", "off"):
+        print("[run_upstream_cognee] substage-timing disabled via COGNEE_STAGE_TIMING")
+        return
+    if os.environ.get("COGNEE_SUBSTAGE_TIMING", "true").strip().lower() in ("0", "false", "no", "off"):
+        print("[run_upstream_cognee] substage-timing disabled via COGNEE_SUBSTAGE_TIMING")
+        return
+
+    try:
+        # import_module (NOT ``import a.b.x``): the cognee.tasks.graph package
+        # __init__ re-exports the *functions* ``extract_graph_from_data`` /
+        # ``extract_graph_and_summarize``, shadowing the submodules of the same
+        # name. import_module returns the real submodule objects from sys.modules.
+        egs_mod = importlib.import_module("cognee.tasks.graph.extract_graph_and_summarize")
+        egfd_mod = importlib.import_module("cognee.tasks.graph.extract_graph_from_data")
+    except ImportError as exc:
+        print(
+            f"[run_upstream_cognee] substage-timing patch skipped (import): {exc}",
+            file=sys.stderr,
+        )
+        return
+
+    logger = logging.getLogger("cognee.stage_timing")
+    _lock = _threading.Lock()
+    _totals: dict[str, dict[str, float]] = {}
+
+    def _record(name: str, dt: float) -> dict[str, float]:
+        with _lock:
+            slot = _totals.setdefault(name, {"total": 0.0, "calls": 0.0, "max": 0.0})
+            slot["total"] += dt
+            slot["calls"] += 1.0
+            if dt > slot["max"]:
+                slot["max"] = dt
+            return dict(slot)
+
+    def _log(step: str, dt: float, slot: dict[str, float]) -> None:
+        logger.info(
+            "[substage-timing] step=%s call=%.2fs cumulative=%.2fs max=%.2fs calls=%d",
+            step, dt, slot["total"], slot["max"], int(slot["calls"]),
+        )
+
+    def _wrap(module, attr: str, step: str) -> bool:
+        """Wrap a module-global callable (coroutine or sync) with timing.
+
+        Returns True if wrapped (or already wrapped), False if not found.
+        """
+        fn = getattr(module, attr, None)
+        if fn is None:
+            print(
+                f"[run_upstream_cognee] substage-timing: {module.__name__}.{attr} "
+                f"not found — step '{step}' skipped",
+                file=sys.stderr,
+            )
+            return False
+        if getattr(fn, "_substage_timed", False):
+            return True
+
+        if inspect.iscoroutinefunction(fn):
+            async def _wrapper(*a, __orig=fn, __step=step, **kw):
+                t0 = time.perf_counter()
+                try:
+                    return await __orig(*a, **kw)
+                finally:
+                    dt = time.perf_counter() - t0
+                    _log(__step, dt, _record(__step, dt))
+        else:
+            def _wrapper(*a, __orig=fn, __step=step, **kw):  # type: ignore[misc]
+                t0 = time.perf_counter()
+                try:
+                    return __orig(*a, **kw)
+                finally:
+                    dt = time.perf_counter() - t0
+                    _log(__step, dt, _record(__step, dt))
+
+        _wrapper._substage_timed = True  # type: ignore[attr-defined]
+        _wrapper.__name__ = getattr(fn, "__name__", attr)
+        _wrapper.__wrapped__ = fn  # type: ignore[attr-defined]
+        setattr(module, attr, _wrapper)
+        return True
+
+    # Two top-level branches of extract_graph_and_summarize (run via asyncio.gather).
+    _wrap(egs_mod, "extract_graph_from_data", "graph_branch")
+    _wrap(egs_mod, "summarize_text", "summary_branch")
+
+    # Internals of the graph branch — all module globals in extract_graph_from_data,
+    # called by bare name (so patching the module attribute takes effect):
+    #   extract_content_graph        -> per-chunk LLM entity/relationship extraction
+    #   retrieve_existing_edges      -> graph read of already-known edges
+    #   expand_with_nodes_and_edges  -> build DataPoints + resolve entities (sync)
+    #   integrate_chunk_graphs       -> orchestrates the two above + persistence prep
+    _wrap(egfd_mod, "extract_content_graph", "relationship_extraction")
+    _wrap(egfd_mod, "retrieve_existing_edges", "existing_edge_lookup")
+    _wrap(egfd_mod, "expand_with_nodes_and_edges", "graph_expansion")
+    _wrap(egfd_mod, "integrate_chunk_graphs", "graph_integrate")
+
+    print(
+        "[run_upstream_cognee] patched substage-timing: extract_graph_and_summarize "
+        "internals broken down (graph_branch/summary_branch, relationship_extraction, "
+        "existing_edge_lookup, graph_expansion, graph_integrate) — logger "
+        "'cognee.stage_timing'; disable via COGNEE_SUBSTAGE_TIMING=false"
+    )
+
+
+def _apply_backend_timing_patch() -> None:
+    """Per-backend timing for graph (Neptune), vector (Milvus) and Postgres pool.
+
+    Complements ``_apply_stage_timing_patch`` (which only sees pipeline *stages*)
+    by breaking the opaque ``add_data_points`` bucket into its backend calls and
+    surfacing DB connection pressure. All observational — never changes behavior.
+
+    Emits (logger ``cognee.stage_timing``)::
+
+        [backend-timing] op=neptune.add_edges call=0.412s cumulative=38.6s calls=94
+        [backend-timing] op=milvus.create_data_points call=1.230s cumulative=22.1s calls=6
+        [pg-pool] checked_out=34 capacity=200 ratio=0.17 (new high-water)
+
+    * Neptune: wraps ``PartitionedNeptuneAnalyticsAdapter.query/add_nodes/add_edges``
+      → isolates graph-write time (incl. connection-pool waits / conflict retries).
+    * Milvus: wraps ``MilvusAdapter.create_collection/create_data_points/index_data_points``
+      → isolates vector-write time (incl. gRPC connect).
+    * Postgres: logs SQLAlchemy pool utilization on checkout at each new
+      high-water mark ≥ ``COGNEE_PG_POOL_WARN_RATIO`` (default 0.80) — an early
+      warning for the ``QueuePool limit ... timeout`` exhaustion.
+
+    Disable with ``COGNEE_STAGE_TIMING=false`` (shared master switch).
+    """
+    import time
+    import logging
+    import threading as _threading
+
+    if os.environ.get("COGNEE_STAGE_TIMING", "true").strip().lower() in ("0", "false", "no", "off"):
+        print("[run_upstream_cognee] backend-timing disabled via COGNEE_STAGE_TIMING")
+        return
+
+    logger = logging.getLogger("cognee.stage_timing")
+    _lock = _threading.Lock()
+    _totals: dict[str, dict[str, float]] = {}
+
+    def _record(name: str, dt: float) -> dict[str, float]:
+        with _lock:
+            slot = _totals.setdefault(name, {"total": 0.0, "calls": 0.0})
+            slot["total"] += dt
+            slot["calls"] += 1.0
+            return dict(slot)
+
+    def _wrap_async_method(cls: Any, method_name: str, label: str) -> bool:
+        """Wrap an async method on a class with cumulative timing. Idempotent."""
+        orig = getattr(cls, method_name, None)
+        if orig is None or not asyncio.iscoroutinefunction(orig):
+            return False
+        if getattr(orig, "_backend_timed", False):
+            return True
+
+        async def _timed(self, *a, __orig=orig, __label=label, **kw):
+            t0 = time.perf_counter()
+            try:
+                return await __orig(self, *a, **kw)
+            finally:
+                dt = time.perf_counter() - t0
+                slot = _record(__label, dt)
+                logger.info(
+                    "[backend-timing] op=%s call=%.3fs cumulative=%.2fs calls=%d",
+                    __label, dt, slot["total"], int(slot["calls"]),
+                )
+
+        _timed._backend_timed = True  # type: ignore[attr-defined]
+        _timed.__name__ = getattr(orig, "__name__", method_name)
+        _timed.__wrapped__ = orig  # type: ignore[attr-defined]
+        setattr(cls, method_name, _timed)
+        return True
+
+    # --- Neptune (graph writes) --------------------------------------------
+    try:
+        from upstream_ext.neptune_partition_adapter import (
+            PartitionedNeptuneAnalyticsAdapter,
+        )
+        wrapped = [
+            _wrap_async_method(PartitionedNeptuneAnalyticsAdapter, "query", "neptune.query"),
+            _wrap_async_method(PartitionedNeptuneAnalyticsAdapter, "add_nodes", "neptune.add_nodes"),
+            _wrap_async_method(PartitionedNeptuneAnalyticsAdapter, "add_edges", "neptune.add_edges"),
+        ]
+        if any(wrapped):
+            print("[run_upstream_cognee] backend-timing: wrapped Neptune query/add_nodes/add_edges")
+    except Exception as exc:  # observability only
+        print(f"[run_upstream_cognee] backend-timing Neptune hook skipped: {exc}", file=sys.stderr)
+
+    # --- Milvus (vector writes) --------------------------------------------
+    try:
+        from upstream_ext.milvus_adapter import MilvusAdapter
+        wrapped = [
+            _wrap_async_method(MilvusAdapter, "create_collection", "milvus.create_collection"),
+            _wrap_async_method(MilvusAdapter, "create_data_points", "milvus.create_data_points"),
+            _wrap_async_method(MilvusAdapter, "index_data_points", "milvus.index_data_points"),
+        ]
+        if any(wrapped):
+            print("[run_upstream_cognee] backend-timing: wrapped Milvus create/index data_points")
+    except Exception as exc:  # observability only
+        print(f"[run_upstream_cognee] backend-timing Milvus hook skipped: {exc}", file=sys.stderr)
+
+    # --- Postgres (SQLAlchemy pool utilization) ----------------------------
+    try:
+        from cognee.infrastructure.databases.relational.sqlalchemy.SqlAlchemyAdapter import (
+            SQLAlchemyAdapter,
+        )
+        from sqlalchemy import event
+
+        if not getattr(SQLAlchemyAdapter.__init__, "_pg_pool_timing_patched", False):
+            _pool_warn_ratio = float(os.environ.get("COGNEE_PG_POOL_WARN_RATIO", "0.80"))
+            _original_init = SQLAlchemyAdapter.__init__
+
+            def _pg_timing_init(self, *args, **kwargs):
+                _original_init(self, *args, **kwargs)
+                conn_str = args[0] if args else kwargs.get("connection_string", "")
+                if not isinstance(conn_str, str) or "postgres" not in conn_str.lower():
+                    return
+                engine = getattr(self, "engine", None)
+                if engine is None:
+                    return
+                sync_engine = getattr(engine, "sync_engine", engine)
+                _hw = {"n": 0}
+
+                @event.listens_for(sync_engine, "checkout")
+                def _on_checkout(dbapi_conn, conn_record, conn_proxy):  # noqa: ANN001
+                    try:
+                        pool = sync_engine.pool
+                        checked_out = pool.checkedout()
+                        capacity = pool.size() + max(getattr(pool, "_max_overflow", 0), 0)
+                        ratio = (checked_out / capacity) if capacity else 0.0
+                        if checked_out > _hw["n"] and ratio >= _pool_warn_ratio:
+                            _hw["n"] = checked_out
+                            logger.warning(
+                                "[pg-pool] checked_out=%d capacity=%d ratio=%.2f "
+                                "(new high-water; approaching QueuePool limit)",
+                                checked_out, capacity, ratio,
+                            )
+                    except Exception:
+                        pass  # never let instrumentation affect checkout
+
+                logger.info("[pg-pool] utilization monitor attached (warn_ratio=%.2f)", _pool_warn_ratio)
+
+            _pg_timing_init._pg_pool_timing_patched = True  # type: ignore[attr-defined]
+            # Preserve the sqlite marker so that patch stays idempotent too.
+            if getattr(SQLAlchemyAdapter.__init__, "_sqlite_concurrency_patched", False):
+                _pg_timing_init._sqlite_concurrency_patched = True  # type: ignore[attr-defined]
+            SQLAlchemyAdapter.__init__ = _pg_timing_init  # type: ignore[method-assign]
+            print("[run_upstream_cognee] backend-timing: attached Postgres pool-utilization monitor")
+    except Exception as exc:  # observability only
+        print(f"[run_upstream_cognee] backend-timing Postgres hook skipped: {exc}", file=sys.stderr)
+
+
+def _apply_parallel_add_data_points_patch() -> None:
+    """Overlap the EdgeType embedding with the node-embedding phase in add_data_points.
+
+    Stock cognee (non-hybrid path) stores in two *sequential awaited* phases::
+
+        phase 1:  gather(add_nodes,  index_data_points(nodes))     # node embeds
+        phase 2:  gather(add_edges,  index_graph_edges(edges))     # EdgeType embed
+
+    The phase-2 ``index_graph_edges`` only needs the already-computed ``edges``
+    list (it embeds distinct relationship names into Milvus) — it does NOT need
+    the nodes to be in the graph first. So it can run concurrently with phase 1.
+    Only the *graph* writes must stay ordered (``add_nodes`` before ``add_edges``)
+    for referential integrity; the Milvus writes are independent.
+
+    This patch launches both vector-index calls together and keeps the graph
+    writes ordered::
+
+        vec = gather(index_data_points(nodes), index_graph_edges(edges))
+        await add_nodes(nodes); (upserts); await add_edges(edges)
+        await vec
+
+    Opt-in via ``COGNEE_PARALLEL_ADDPOINTS=true`` (default OFF). Faithfully mirrors
+    the stock non-hybrid path; defers to the original for the hybrid-write path or
+    on ANY error (never breaks ingestion). Patches all reference sites: the
+    submodule, the ``cognee.tasks.storage`` re-export, and (if already imported)
+    ``cognee.api.v1.cognify.cognify`` — so both the routed pipeline (get_default_tasks)
+    and code_router pick it up.
+    """
+    if os.environ.get("COGNEE_PARALLEL_ADDPOINTS", "false").strip().lower() not in (
+        "1", "true", "yes", "on",
+    ):
+        print("[run_upstream_cognee] parallel add_data_points disabled (set COGNEE_PARALLEL_ADDPOINTS=true to enable)")
+        return
+
+    try:
+        # NOTE: `import cognee.tasks.storage.add_data_points as adp` would bind `adp`
+        # to the re-exported *function* (the package __init__ shadows the submodule
+        # attribute), not the module. importlib.import_module returns the real module
+        # object from sys.modules regardless of the shadowing.
+        adp = importlib.import_module("cognee.tasks.storage.add_data_points")
+        from cognee.infrastructure.databases.unified.capabilities import EngineCapability
+    except Exception as exc:
+        print(f"[run_upstream_cognee] parallel add_data_points hook skipped: {exc}", file=sys.stderr)
+        return
+
+    _orig = adp.add_data_points
+    if getattr(_orig, "_parallel_addpoints_patched", False):
+        return
+
+    # Serializes ONLY the fast Postgres relational upserts (nodes/edges) across the
+    # concurrently-running per-document add_data_points calls. Under multi-doc cognify
+    # the doc pipelines bulk-INSERT into the shared relational edges/nodes tables at
+    # the same time and asyncpg raises DeadlockDetectedError (two backends grab
+    # ShareLocks in conflicting order). Holding this lock around the relational writes
+    # makes them one-at-a-time so the deadlock can't form in the first place; the slow
+    # Neptune/Milvus writes stay fully parallel. Created lazily (bound to the running
+    # loop on first use) so it works under the custom lifespan loop. _retry_on_deadlock
+    # remains a safety net if a deadlock ever slips through.
+    _relational_write_lock = asyncio.Lock()
+
+    def _is_deadlock(exc: BaseException) -> bool:
+        """True if ``exc`` (or any cause/orig it wraps) is a Postgres deadlock.
+
+        Under concurrent multi-doc cognify the doc pipelines bulk-INSERT into the
+        shared relational ``edges``/``nodes`` tables at the same time; asyncpg
+        raises ``DeadlockDetectedError`` (wrapped by SQLAlchemy). Detected by
+        type-name / message so we don't hard-import asyncpg.
+        """
+        seen: set[int] = set()
+        cur: BaseException | None = exc
+        while cur is not None and id(cur) not in seen:
+            seen.add(id(cur))
+            if "Deadlock" in type(cur).__name__:
+                return True
+            if "deadlock detected" in str(cur).lower():
+                return True
+            cur = getattr(cur, "orig", None) or cur.__cause__
+        return False
+
+    async def _retry_on_deadlock(make_coro, *, what: str, attempts: int = 3, base_delay: float = 0.5):
+        """Await ``make_coro()``; on a Postgres deadlock, roll-forward retry.
+
+        A deadlock is transient: the loser's transaction is rolled back and the
+        write can simply be replayed (the INSERTs are ``ON CONFLICT DO NOTHING``,
+        so retries are idempotent). Only the failed *relational* write is retried
+        — the Milvus embeddings and Neptune graph writes are NOT redone, which is
+        the whole point (the old outer fallback re-embedded everything). Any
+        non-deadlock error propagates to the outer handler → stock fallback.
+        """
+        for attempt in range(1, attempts + 1):
+            try:
+                return await make_coro()
+            except Exception as exc:  # noqa: BLE001
+                if not _is_deadlock(exc) or attempt >= attempts:
+                    raise
+                # exponential backoff + jitter so two deadlocked docs don't
+                # re-collide in lockstep on the retry.
+                delay = base_delay * (2 ** (attempt - 1)) + random.uniform(0, base_delay)
+                try:
+                    adp.logger.warning(
+                        "[parallel-addpoints] %s hit Postgres deadlock "
+                        "(attempt %d/%d); retrying in %.2fs (no re-embed)",
+                        what, attempt, attempts, delay,
+                    )
+                except Exception:
+                    pass
+                await asyncio.sleep(delay)
+
+    async def _parallel_add_data_points(data_points, custom_edges=None, embed_triplets=False, ctx=None):
+        try:
+            # Validate exactly like stock; anything unusual → stock.
+            if not isinstance(data_points, list) or not all(
+                isinstance(dp, adp.DataPoint) for dp in data_points
+            ):
+                return await _orig(
+                    data_points, custom_edges=custom_edges, embed_triplets=embed_triplets, ctx=ctx
+                )
+
+            user = ctx.user if ctx else None
+            data_item = ctx.data_item if ctx else None
+            dataset = ctx.dataset if ctx else None
+
+            nodes: list = []
+            edges: list = []
+            added_nodes: dict = {}
+            added_edges: dict = {}
+            visited_properties: dict = {}
+
+            results = await asyncio.gather(
+                *[
+                    adp.get_graph_from_model(
+                        dp,
+                        added_nodes=added_nodes,
+                        added_edges=added_edges,
+                        visited_properties=visited_properties,
+                    )
+                    for dp in data_points
+                ]
+            )
+            for result_nodes, result_edges in results:
+                nodes.extend(result_nodes)
+                edges.extend(result_edges)
+
+            nodes, edges = adp.deduplicate_nodes_and_edges(nodes, edges)
+            edges = adp.ensure_default_edge_properties(edges)
+
+            unified = await adp.get_unified_engine()
+            graph_engine = unified.graph
+            vector_engine = unified.vector
+
+            # Hybrid write path fuses node/edge vectors into the graph write — not
+            # our target and different semantics → defer to stock.
+            if unified.has_capability(EngineCapability.HYBRID_WRITE):
+                return await _orig(
+                    data_points, custom_edges=custom_edges, embed_triplets=embed_triplets, ctx=ctx
+                )
+
+            # KEY CHANGE: both Milvus vector writes launched together (node embeds
+            # + EdgeType embeds), overlapping what stock runs as two phases.
+            vector_task = asyncio.gather(
+                adp.index_data_points(
+                    [node.model_copy(deep=True) for node in nodes], vector_engine=vector_engine
+                ),
+                adp.index_graph_edges(edges, vector_engine=vector_engine),
+            )
+
+            # Graph writes stay strictly ordered (nodes before edges).
+            await graph_engine.add_nodes(nodes)
+
+            if user and dataset and data_item:
+                # One doc at a time through the shared relational tables → no deadlock.
+                async with _relational_write_lock:
+                    await _retry_on_deadlock(
+                        lambda: adp.upsert_nodes(
+                            nodes, tenant_id=user.tenant_id, user_id=user.id,
+                            dataset_id=dataset.id, data_id=data_item.id,
+                        ),
+                        what="upsert_nodes",
+                    )
+                    await _retry_on_deadlock(
+                        lambda: adp.upsert_edges(
+                            edges, tenant_id=user.tenant_id, user_id=user.id,
+                            dataset_id=dataset.id, data_id=data_item.id,
+                        ),
+                        what="upsert_edges",
+                    )
+
+            await graph_engine.add_edges(edges)
+            await vector_task
+
+            # custom_edges: mirror stock (non-hybrid) behavior.
+            if isinstance(custom_edges, list) and custom_edges:
+                custom_edges = adp.ensure_default_edge_properties(custom_edges)
+                await asyncio.gather(
+                    graph_engine.add_edges(custom_edges),
+                    adp.index_graph_edges(custom_edges, vector_engine=vector_engine),
+                )
+                if user and dataset and data_item:
+                    async with _relational_write_lock:
+                        await _retry_on_deadlock(
+                            lambda: adp.upsert_edges(
+                                custom_edges, tenant_id=user.tenant_id, user_id=user.id,
+                                dataset_id=dataset.id, data_id=data_item.id,
+                            ),
+                            what="upsert_edges(custom)",
+                        )
+                edges.extend(custom_edges)
+
+            if embed_triplets:
+                triplets = adp._create_triplets_from_graph(nodes, edges)
+                if triplets:
+                    await adp.index_data_points(triplets, vector_engine=vector_engine)
+                    adp.logger.info(
+                        f"Created and indexed {len(triplets)} triplets from graph structure"
+                    )
+
+            return data_points
+        except Exception as exc:
+            # Never let the optimization break ingestion — fall back to stock.
+            try:
+                adp.logger.warning(
+                    "[parallel-addpoints] fell back to stock add_data_points: %s", exc
+                )
+            except Exception:
+                pass
+            return await _orig(
+                data_points, custom_edges=custom_edges, embed_triplets=embed_triplets, ctx=ctx
+            )
+
+    _parallel_add_data_points._parallel_addpoints_patched = True  # type: ignore[attr-defined]
+    _parallel_add_data_points.__name__ = "add_data_points"
+    _parallel_add_data_points.__wrapped__ = _orig  # type: ignore[attr-defined]
+
+    # Preserve the @task_summary decorator so pipeline telemetry is unchanged.
+    try:
+        patched = adp.task_summary("Stored {n} data point(s)")(_parallel_add_data_points)
+        patched._parallel_addpoints_patched = True  # type: ignore[attr-defined]
+    except Exception:
+        patched = _parallel_add_data_points
+
+    # Patch every reference site (see docstring).
+    adp.add_data_points = patched
+    try:
+        import cognee.tasks.storage as _storage_pkg
+        setattr(_storage_pkg, "add_data_points", patched)
+    except Exception:
+        pass
+    _cognify_mod = sys.modules.get("cognee.api.v1.cognify.cognify")
+    if _cognify_mod is not None:
+        setattr(_cognify_mod, "add_data_points", patched)
+
+    print(
+        "[run_upstream_cognee] parallel add_data_points ENABLED "
+        "(EdgeType embed overlaps node-embed phase; graph writes stay ordered; "
+        "COGNEE_PARALLEL_ADDPOINTS=true)"
+    )
+
+
+def _apply_fast_index_data_points_patch() -> None:
+    """Two network-independent wins inside ``tasks/storage/index_data_points.py``.
+
+    Stock ``index_data_points`` has two avoidable serial costs:
+
+      1. **Serial collection creation.** For each new (type, field) it does
+         ``await vector_engine.create_vector_index(...)`` *inside the build loop*
+         (line 47). With the 5 node collections (Entity_name, EntityType_name,
+         TextSummary_text, DocumentChunk_text, TextDocument_name) that's up to 5
+         round-trips to Milvus one-after-another before a single embedding starts.
+      2. **Hardcoded ``asyncio.Semaphore(4)``** (line 55) throttles concurrent
+         embedding batches to 4 even when ``EMBEDDING_MAX_CONCURRENCY`` allows more,
+         so the 5th collection's batch waits a full round.
+
+    This patch rewrites the function faithfully but:
+      * gathers **all** ``create_vector_index`` calls concurrently (distinct
+        collections are independent — safe to create in parallel), and
+      * sizes the semaphore to ``COGNEE_INDEX_MAX_CONCURRENCY`` (falls back to
+        ``EMBEDDING_MAX_CONCURRENCY``, then 10) instead of the constant 4.
+
+    Opt-in via ``COGNEE_FAST_INDEX_DATAPOINTS=true`` (default OFF). On ANY error it
+    falls back to the stock implementation — never breaks indexing. Patches the
+    submodule attr, the ``add_data_points`` imported name (so the parallel-addpoints
+    path and stock path both pick it up), and the ``cognee.tasks.storage`` re-export.
+    """
+    if os.environ.get("COGNEE_FAST_INDEX_DATAPOINTS", "false").strip().lower() not in (
+        "1", "true", "yes", "on",
+    ):
+        print("[run_upstream_cognee] fast index_data_points disabled (set COGNEE_FAST_INDEX_DATAPOINTS=true to enable)")
+        return
+
+    try:
+        idp = importlib.import_module("cognee.tasks.storage.index_data_points")
+    except Exception as exc:
+        print(f"[run_upstream_cognee] fast index_data_points hook skipped: {exc}", file=sys.stderr)
+        return
+
+    if getattr(idp.index_data_points, "_fast_index_patched", False):
+        return
+
+    _orig = idp.index_data_points
+
+    try:
+        _conc = int(
+            os.environ.get(
+                "COGNEE_INDEX_MAX_CONCURRENCY",
+                os.environ.get("EMBEDDING_MAX_CONCURRENCY", "10"),
+            )
+        )
+    except ValueError:
+        _conc = 10
+    if _conc < 1:
+        _conc = 1
+
+    async def _fast_index_data_points(data_points, vector_engine=None):
+        try:
+            ve = vector_engine or idp.get_vector_engine()
+
+            data_points_by_type = {}
+            pending_indexes = []  # unique (type_name, field_name) needing a collection
+
+            for data_point in data_points:
+                if not hasattr(data_point, "metadata") or not data_point.metadata:
+                    continue
+
+                type_name = type(data_point).__name__
+
+                for field_name in data_point.metadata["index_fields"]:
+                    if getattr(data_point, field_name, None) is None:
+                        continue
+
+                    if type_name not in data_points_by_type:
+                        data_points_by_type[type_name] = {}
+
+                    if field_name not in data_points_by_type[type_name]:
+                        data_points_by_type[type_name][field_name] = []
+                        pending_indexes.append((type_name, field_name))
+
+                    indexed = data_point.model_copy()
+                    indexed.metadata["index_fields"] = [field_name]
+                    data_points_by_type[type_name][field_name].append(indexed)
+
+            # KEY CHANGE 1: create all collections concurrently (stock does these serially).
+            if pending_indexes:
+                await asyncio.gather(
+                    *[ve.create_vector_index(t, f) for (t, f) in pending_indexes]
+                )
+
+            batch_size = ve.embedding_engine.get_batch_size()
+            # KEY CHANGE 2: semaphore sized to embedding concurrency, not the constant 4.
+            semaphore = asyncio.Semaphore(_conc)
+
+            async def _index_batch(type_name, field_name, batch):
+                async with semaphore:
+                    await ve.index_data_points(type_name, field_name, batch)
+
+            tasks = []
+            for type_name, fields in data_points_by_type.items():
+                for field_name, points in fields.items():
+                    for i in range(0, len(points), batch_size):
+                        batch = points[i : i + batch_size]
+                        tasks.append(
+                            asyncio.create_task(_index_batch(type_name, field_name, batch))
+                        )
+
+            await asyncio.gather(*tasks)
+            return data_points
+        except Exception as exc:
+            try:
+                idp.logger.warning("[fast-index] fell back to stock index_data_points: %s", exc)
+            except Exception:
+                pass
+            return await _orig(data_points, vector_engine=vector_engine)
+
+    _fast_index_data_points._fast_index_patched = True  # type: ignore[attr-defined]
+    _fast_index_data_points.__name__ = "index_data_points"
+    _fast_index_data_points.__wrapped__ = _orig  # type: ignore[attr-defined]
+
+    idp.index_data_points = _fast_index_data_points
+    try:
+        _adp = importlib.import_module("cognee.tasks.storage.add_data_points")
+        setattr(_adp, "index_data_points", _fast_index_data_points)
+    except Exception:
+        pass
+    try:
+        import cognee.tasks.storage as _storage_pkg
+        setattr(_storage_pkg, "index_data_points", _fast_index_data_points)
+    except Exception:
+        pass
+
+    print(
+        "[run_upstream_cognee] fast index_data_points ENABLED "
+        f"(parallel collection creation; semaphore={_conc}; COGNEE_FAST_INDEX_DATAPOINTS=true)"
+    )
+
+
+def _apply_max_chunk_tokens_patch() -> None:
+    """Cap chunk size so the biggest chunk (and its LLM extraction) is smaller.
+
+    The routed pipeline calls ``get_default_tasks`` with ``chunk_size=None``, so
+    ``extract_chunks_from_documents`` uses ``chunk_size or get_max_chunk_tokens()``.
+    Stock ``get_max_chunk_tokens()`` returns ``min(embedding_max, llm_max/2)`` —
+    ~4096 for the local stack — so a 20 KB doc becomes only ~3 chunks and one chunk
+    turns into a 100+ node monster whose single LLM call sets the extraction wall.
+
+    Extraction latency scales with the number of output items per call, and per-doc
+    the chunks run concurrently. Smaller ``max_chunk_tokens`` -> more, smaller chunks
+    -> the *largest* chunk is smaller -> shorter critical-path LLM completion.
+
+    Set ``COGNEE_MAX_CHUNK_TOKENS`` (e.g. 1024) to cap it. Unset/empty = stock
+    behavior. Wraps ``get_max_chunk_tokens`` and returns ``min(stock, cap)`` so we
+    never *raise* the limit past what the engines support. Patches the utils module,
+    the ``cognee.infrastructure.llm`` re-export (bound into cognify at import), and
+    the cognify module if already imported.
+    """
+    raw = os.environ.get("COGNEE_MAX_CHUNK_TOKENS", "").strip()
+    if not raw:
+        print("[run_upstream_cognee] max chunk tokens cap disabled (set COGNEE_MAX_CHUNK_TOKENS=<int> to enable)")
+        return
+    try:
+        cap = int(raw)
+    except ValueError:
+        print(f"[run_upstream_cognee] COGNEE_MAX_CHUNK_TOKENS invalid ({raw!r}); ignoring", file=sys.stderr)
+        return
+    if cap < 1:
+        return
+
+    try:
+        util = importlib.import_module("cognee.infrastructure.llm.utils")
+    except Exception as exc:
+        print(f"[run_upstream_cognee] max chunk tokens hook skipped: {exc}", file=sys.stderr)
+        return
+
+    _orig = util.get_max_chunk_tokens
+    if getattr(_orig, "_max_chunk_patched", False):
+        return
+
+    def _capped_get_max_chunk_tokens():
+        try:
+            base = _orig()
+        except Exception:
+            base = cap
+        return min(base, cap) if base else cap
+
+    _capped_get_max_chunk_tokens._max_chunk_patched = True  # type: ignore[attr-defined]
+    _capped_get_max_chunk_tokens.__name__ = "get_max_chunk_tokens"
+    _capped_get_max_chunk_tokens.__wrapped__ = _orig  # type: ignore[attr-defined]
+
+    util.get_max_chunk_tokens = _capped_get_max_chunk_tokens
+    try:
+        import cognee.infrastructure.llm as _llm_pkg
+        setattr(_llm_pkg, "get_max_chunk_tokens", _capped_get_max_chunk_tokens)
+    except Exception:
+        pass
+    _cog = sys.modules.get("cognee.api.v1.cognify.cognify")
+    if _cog is not None:
+        setattr(_cog, "get_max_chunk_tokens", _capped_get_max_chunk_tokens)
+
+    print(f"[run_upstream_cognee] max chunk tokens CAPPED at {cap} (COGNEE_MAX_CHUNK_TOKENS)")
+
+
+def _apply_perf_tune_master_switch() -> None:
+    """Single ON/OFF master toggle for the network-independent perf levers.
+
+    Set ``COGNEE_PERF_TUNE=true`` to flip ALL of the following at once (each still
+    reads its own env var, so any explicit override wins via ``setdefault``):
+
+      * ``COGNEE_PARALLEL_ADDPOINTS=true``   — overlap EdgeType embed w/ node embed
+      * ``COGNEE_FAST_INDEX_DATAPOINTS=true``— parallel collection creation + wider semaphore
+      * ``COGNEE_NEPTUNE_MAX_POOL=50``       — more boto sockets (multi-doc pool thrash)
+      * ``COGNEE_MAX_CHUNK_TOKENS=1024``     — smaller max chunk -> shorter extraction critical path
+      * ``COGNEE_SKIP_EXISTING_EDGE_LOOKUP=true`` — drop the per-doc Neptune
+        ``has_edges`` round-trip off the graph-branch critical path (MERGE stays idempotent)
+      * ``GRAPH_PROMPT_PATH=<.../generate_graph_prompt_fast.txt>`` — leaner extraction
+        prompt (fewer, deduped nodes/edges; no output-format meta-wording that broke Bedrock)
+
+    Default OFF: the individual levers keep their own defaults/flags, so the two
+    runs you need are simply ``COGNEE_PERF_TUNE=true`` (all ON) vs unset (all OFF).
+    Must run BEFORE the individual patch registrations so they observe the env.
+    """
+    if os.environ.get("COGNEE_PERF_TUNE", "false").strip().lower() not in (
+        "1", "true", "yes", "on",
+    ):
+        print("[run_upstream_cognee] COGNEE_PERF_TUNE OFF — perf levers use their own flags/defaults")
+        return
+
+    defaults = {
+        "COGNEE_PARALLEL_ADDPOINTS": "true",
+        "COGNEE_FAST_INDEX_DATAPOINTS": "true",
+        "COGNEE_NEPTUNE_MAX_POOL": "50",
+        # 2048 (not 1024): 1024 over-fragmented a table-heavy doc (3->11 chunks),
+        # which INFLATED the dedup'd graph (131->225 entities, 163->256 edge-types)
+        # and pushed the EdgeType embedding in add_data_points from 26s->124s — the
+        # extraction win got paid back in storage. 2048 keeps ~5-6 chunks: most of the
+        # extraction win, far less graph inflation. Override explicitly to experiment.
+        "COGNEE_MAX_CHUNK_TOKENS": "2048",
+        # Skip the per-doc Neptune has_edges dedup round-trip (4-9s each, serial on
+        # the graph-branch critical path). Safe: edges MERGE idempotently downstream.
+        "COGNEE_SKIP_EXISTING_EDGE_LOOKUP": "true",
+    }
+    for k, v in defaults.items():
+        os.environ.setdefault(k, v)
+
+    if not os.environ.get("GRAPH_PROMPT_PATH"):
+        prompt_path = os.path.join(
+            os.path.dirname(os.path.abspath(__file__)),
+            "prompts",
+            "generate_graph_prompt_fast.txt",
+        )
+        if os.path.isfile(prompt_path):
+            os.environ["GRAPH_PROMPT_PATH"] = prompt_path
+        else:
+            print(f"[run_upstream_cognee] perf-tune: leaner prompt not found at {prompt_path}", file=sys.stderr)
+
+    summary = ", ".join(
+        f"{k}={os.environ.get(k)}" for k in list(defaults) + ["GRAPH_PROMPT_PATH"]
+    )
+    print(f"[run_upstream_cognee] COGNEE_PERF_TUNE ON -> {summary}")
+
+
+def _apply_neptune_pool_size_patch() -> None:
+    """Raise the botocore connection-pool size for the Neptune Analytics client.
+
+    The Neptune driver builds its boto client with ``Config(user_agent_appid="Cognee")``
+    which inherits botocore's **default ``max_pool_connections=10``**. Under
+    multi-doc cognify (each doc × ``GRAPH_UPSERT_MAX_CONCURRENCY`` concurrent edge
+    upserts) that pool saturates — the Case 1b symptom
+    ``Connection pool is full, discarding connection: ... pool size: 10`` — and
+    ``neptune.query`` latency climbs as calls queue for a free connection.
+
+    This injects ``max_pool_connections`` (env ``COGNEE_NEPTUNE_MAX_POOL``, default
+    50) into every ``Config`` built inside the neptune adapter module, by swapping
+    the module-level ``Config`` symbol for a subclass that defaults the pool size.
+    Purely additive (more sockets) — no behavior change beyond concurrency.
+    """
+    try:
+        pool = int(os.environ.get("COGNEE_NEPTUNE_MAX_POOL", "50"))
+    except ValueError:
+        pool = 50
+    if pool < 1:
+        pool = 1
+
+    try:
+        import cognee.infrastructure.databases.graph.neptune_driver.adapter as _nadapter
+        from botocore.config import Config as _BotoConfig
+    except Exception as exc:
+        print(f"[run_upstream_cognee] neptune pool-size hook skipped: {exc}", file=sys.stderr)
+        return
+
+    if getattr(_nadapter.Config, "_neptune_pool_patched", False):
+        return
+
+    class _PooledConfig(_BotoConfig):
+        _neptune_pool_patched = True
+
+        def __init__(self, *args, **kwargs):
+            kwargs.setdefault("max_pool_connections", pool)
+            super().__init__(*args, **kwargs)
+
+    _nadapter.Config = _PooledConfig  # type: ignore[assignment]
+    print(
+        f"[run_upstream_cognee] Neptune boto max_pool_connections={pool} "
+        f"(was default 10; override via COGNEE_NEPTUNE_MAX_POOL) — fixes multi-doc pool thrash"
+    )
+
+
+def _apply_lean_graph_schema_patch() -> None:
+    """Shrink the LLM-facing graph schema to cut ``relationship_extraction`` latency.
+
+    Timing showed ``relationship_extraction`` is the dominant cognify cost and it
+    is driven by **LLM completion-token volume**, not prompt length. The stock
+    ``KnowledgeGraph``/``Node`` schema forces the model to emit a free-text
+    ``description`` for EVERY node (50-150 nodes/chunk); those descriptions are the
+    bulk of the generated tokens.
+
+    This patch intercepts ``extract_content_graph`` and, ONLY for the default
+    ``KnowledgeGraph`` response model, swaps in a lean model that DROPS the
+    per-node ``description`` field entirely — so the model never generates it —
+    then rehydrates the result back into the stock ``KnowledgeGraph`` with
+    ``description=""``. Every downstream consumer (edge filtering,
+    ``integrate_chunk_graphs``, ``expand_with_nodes_and_edges`` reading
+    ``node.description``, isinstance checks) therefore sees the exact types and
+    shapes it expects — the only observable change is that entity descriptions
+    are empty (a deliberate quality/latency trade-off).
+
+    Unlike the prompt-tuning approach (``generate_graph_prompt_fast.txt``), this
+    does NOT touch the tool-call schema's array typing, so it does not
+    destabilize structured output (no ``InstructorRetryException``).
+
+    Opt-in via ``COGNEE_LEAN_GRAPH_SCHEMA=true`` (default OFF). Custom user
+    ``graph_model`` schemas pass through untouched, and ANY error falls back to
+    stock extraction — never breaks ingestion. Rebinds every already-imported
+    reference site so both the routed pipeline and code paths pick it up.
+    """
+    if os.environ.get("COGNEE_LEAN_GRAPH_SCHEMA", "false").strip().lower() not in (
+        "1", "true", "yes", "on",
+    ):
+        print(
+            "[run_upstream_cognee] lean graph schema disabled "
+            "(set COGNEE_LEAN_GRAPH_SCHEMA=true to enable)"
+        )
+        return
+
+    try:
+        from typing import List
+        from pydantic import BaseModel, Field
+        import cognee.shared.data_models as _dm
+        _ecg_mod = importlib.import_module(
+            "cognee.infrastructure.llm.extraction.knowledge_graph.extract_content_graph"
+        )
+    except Exception as exc:
+        print(f"[run_upstream_cognee] lean graph schema hook skipped: {exc}", file=sys.stderr)
+        return
+
+    if getattr(_ecg_mod.extract_content_graph, "_lean_schema_patched", False):
+        return
+
+    KnowledgeGraph = _dm.KnowledgeGraph
+    Node = _dm.Node
+    Edge = _dm.Edge
+    _orig_ecg = _ecg_mod.extract_content_graph
+
+    # Lean models: identical to stock KnowledgeGraph EXCEPT the per-node
+    # ``description`` field is removed, so the LLM is never asked to write it.
+    #
+    # NB: the class NAMES matter. instructor derives the LLM *tool name* from the
+    # response model's ``__name__``. Bedrock (via the LiteLLM proxy) requires tool
+    # names to start with a LETTER — a leading underscore (``_LeanKnowledgeGraph``)
+    # gets sanitized in the tools array but NOT in ``toolChoice.name``, yielding
+    # "The tool _LeanKnowledgeGraph ... is not defined in tools." So we reuse the
+    # exact proven stock names (Node / Edge / KnowledgeGraph); these are local
+    # response-model classes only — downstream we convert to cognee's real types.
+    class LeanNode(BaseModel):
+        """Node in a knowledge graph."""
+
+        id: str
+        name: str = ""
+        type: str
+
+    class LeanEdge(BaseModel):
+        """Edge in a knowledge graph."""
+
+        source_node_id: str
+        target_node_id: str
+        relationship_name: str
+
+    class LeanKnowledgeGraph(BaseModel):
+        """Knowledge graph."""
+
+        nodes: List[LeanNode] = Field(default_factory=list)
+        edges: List[LeanEdge] = Field(default_factory=list)
+
+    # Match the stock tool name exactly so Bedrock's toolChoice validation passes.
+    LeanKnowledgeGraph.__name__ = "KnowledgeGraph"
+    LeanKnowledgeGraph.__qualname__ = "KnowledgeGraph"
+
+    async def _lean_extract_content_graph(content, response_model, custom_prompt=None, **kwargs):
+        # Only reshape the DEFAULT KnowledgeGraph; custom user schemas pass through.
+        if response_model is not KnowledgeGraph:
+            return await _orig_ecg(content, response_model, custom_prompt=custom_prompt, **kwargs)
+        try:
+            lean = await _orig_ecg(
+                content, LeanKnowledgeGraph, custom_prompt=custom_prompt, **kwargs
+            )
+            # Rehydrate into the stock KnowledgeGraph so ALL downstream code sees
+            # the exact types it expects (Node.description is required upstream,
+            # so it must be present — we set it empty).
+            nodes = [Node(id=n.id, name=n.name, type=n.type, description="") for n in lean.nodes]
+            edges = [
+                Edge(
+                    source_node_id=e.source_node_id,
+                    target_node_id=e.target_node_id,
+                    relationship_name=e.relationship_name,
+                )
+                for e in lean.edges
+            ]
+            return KnowledgeGraph(nodes=nodes, edges=edges)
+        except Exception as exc:
+            # Never let the optimization break extraction — fall back to stock.
+            print(
+                f"[run_upstream_cognee] [lean-schema] fell back to stock "
+                f"extract_content_graph: {exc}",
+                file=sys.stderr,
+            )
+            return await _orig_ecg(content, response_model, custom_prompt=custom_prompt, **kwargs)
+
+    _lean_extract_content_graph._lean_schema_patched = True  # type: ignore[attr-defined]
+    _lean_extract_content_graph.__wrapped__ = _orig_ecg  # type: ignore[attr-defined]
+    _lean_extract_content_graph.__name__ = "extract_content_graph"
+
+    # Rebind every reference site that captured the symbol by value at import
+    # time (``from ... import extract_content_graph``). Patching only the source
+    # module would miss callers that already bound the old function.
+    _ecg_mod.extract_content_graph = _lean_extract_content_graph
+    for _modname in (
+        "cognee.infrastructure.llm.extraction",
+        "cognee.tasks.graph.extract_graph_from_data",
+        "cognee.tasks.graph.extract_graph_from_code",
+    ):
+        _m = sys.modules.get(_modname)
+        if _m is not None and hasattr(_m, "extract_content_graph"):
+            setattr(_m, "extract_content_graph", _lean_extract_content_graph)
+
+    print(
+        "[run_upstream_cognee] lean graph schema ENABLED "
+        "(Node.description dropped from LLM extraction schema; rehydrated as \"\" "
+        "downstream; COGNEE_LEAN_GRAPH_SCHEMA=true)"
+    )
+
+
+def _apply_skip_existing_edge_lookup_patch() -> None:
+    """Skip the per-document ``retrieve_existing_edges`` Neptune round-trip.
+
+    ``integrate_chunk_graphs`` (inside ``extract_graph_from_data``) calls
+    ``retrieve_existing_edges`` before ``expand_with_nodes_and_edges``. That call
+    is a single ``graph_engine.has_edges(...)`` query — logged as the
+    ``existing_edge_lookup`` substage — and against Neptune Analytics it runs an
+    ``UNWIND`` of every candidate edge (structural + graph edges) doing an
+    ``id()`` point-lookup each, scanning the shared graph. In the multi-doc runs
+    it cost **4–9s per document** and sits **serially on the graph branch's
+    critical path** (expand needs its result), while also consuming shared
+    Neptune query capacity that competes with the concurrent ``add_edges`` /
+    ``add_nodes`` writes.
+
+    Its ONLY purpose is to pre-populate ``existing_edges_map`` so
+    ``expand_with_nodes_and_edges`` doesn't re-append an edge that already exists.
+    But every backend persists edges with an **idempotent ``MERGE`` (ON
+    CREATE / ON MATCH)** — Neptune's ``add_edges`` (and the partition adapter's)
+    and the relational upsert are ``ON CONFLICT DO NOTHING``. So *not* deduping
+    up-front cannot create duplicate edges:
+
+      * **Fresh cognify** (the graph-build workflow): the map is empty anyway —
+        nothing to dedupe — so skipping the query is **behavior-neutral** and pure
+        latency win.
+      * **Re-cognify of a populated dataset**: already-present edges get
+        re-emitted and re-``MERGE``d (a no-op update) and their distinct
+        relationship-names get re-embedded once — i.e. some **redundant but
+        idempotent** work, never incorrect data.
+
+    Replaces ``retrieve_existing_edges`` with an async no-op returning ``{}`` at
+    every reference site. Opt-in via ``COGNEE_SKIP_EXISTING_EDGE_LOOKUP=true``
+    (also flipped on by ``COGNEE_PERF_TUNE``). Registered BEFORE substage-timing
+    so the ``existing_edge_lookup`` line still prints (now ~0.00s) as proof.
+    Reversible by unsetting the flag + restart.
+    """
+    if os.environ.get("COGNEE_SKIP_EXISTING_EDGE_LOOKUP", "false").strip().lower() not in (
+        "1", "true", "yes", "on",
+    ):
+        print(
+            "[run_upstream_cognee] existing-edge-lookup ENABLED (stock dedup; "
+            "set COGNEE_SKIP_EXISTING_EDGE_LOOKUP=true to skip the per-doc Neptune has_edges round-trip)"
+        )
+        return
+
+    async def _noop_retrieve_existing_edges(*_args, **_kwargs):
+        # Empty map => expand_with_nodes_and_edges treats every edge as new;
+        # idempotent MERGE / ON CONFLICT DO NOTHING downstream prevents duplicates.
+        return {}
+
+    _noop_retrieve_existing_edges._skip_existing_edge_lookup = True  # type: ignore[attr-defined]
+
+    patched_sites = []
+    # Source module, package re-export, and the hot call-site module. The call in
+    # integrate_chunk_graphs resolves the bare name against
+    # ``extract_graph_from_data``'s module globals, so that binding is the one that
+    # actually matters; the others are rebound for completeness/consistency.
+    for _modname, _attr in (
+        ("cognee.modules.graph.utils.retrieve_existing_edges", "retrieve_existing_edges"),
+        ("cognee.modules.graph.utils", "retrieve_existing_edges"),
+        ("cognee.tasks.graph.extract_graph_from_data", "retrieve_existing_edges"),
+    ):
+        try:
+            _m = importlib.import_module(_modname)
+        except Exception:  # noqa: BLE001 — best-effort; absence of a site is fine
+            _m = sys.modules.get(_modname)
+        if _m is not None and hasattr(_m, _attr):
+            setattr(_m, _attr, _noop_retrieve_existing_edges)
+            patched_sites.append(_modname)
+
+    if not patched_sites:
+        print(
+            "[run_upstream_cognee] skip-existing-edge-lookup: no reference site found — "
+            "skipped (stock dedup retained)",
+            file=sys.stderr,
+        )
+        return
+
+    print(
+        "[run_upstream_cognee] existing-edge-lookup SKIPPED "
+        "(COGNEE_SKIP_EXISTING_EDGE_LOOKUP=true): per-doc Neptune has_edges round-trip "
+        "removed from the graph-branch critical path; edges still MERGE'd idempotently "
+        f"(rebound {len(patched_sites)} site(s))"
+    )
+
+
 def main() -> None:
     # Order matters: .env first → os.environ correct → storage paths
     # resolve to the configured locations, not the defaults. Alembic
@@ -3062,6 +4449,27 @@ def main() -> None:
     # Neptune graph instead of co-mingling. No-op otherwise. Must precede the
     # first get_graph_engine call so the provider resolves to our subclass.
     _apply_neptune_partition_graph_adapter_patch()
+
+    # Cognify performance instrumentation + summarization offload. All run here
+    # (after the embedding + milvus/neptune adapter patches) so stage-timing wraps
+    # the *final* embed_text and backend-timing wraps the *final* adapter classes.
+    #   * stage-timing    — per-stage cognify wall-clock (classify/chunk/extract/store)
+    #   * summary-fast    — route per-chunk summaries to FAST_LLM_MODEL (Haiku),
+    #                       graph extraction stays on the main LLM_MODEL (Sonnet)
+    #   * substage-timing — break extract_graph_and_summarize into its internals
+    #   * backend-timing  — per-backend Neptune/Milvus call time + Postgres pool
+    # All observational except summary-fast; master switch COGNEE_STAGE_TIMING=false.
+    _apply_perf_tune_master_switch()             # ONE toggle (COGNEE_PERF_TUNE) that flips all levers below
+    _apply_stage_timing_patch()
+    _apply_summary_fast_model_patch()            # summaries -> FAST_LLM_MODEL, extraction stays main
+    _apply_skip_existing_edge_lookup_patch()     # opt-in: drop per-doc Neptune has_edges (MERGE stays idempotent) — BEFORE substage-timing so it still logs ~0.00s
+    _apply_substage_timing_patch()               # extract_graph_and_summarize internals breakdown
+    _apply_backend_timing_patch()                # per-backend: Neptune / Milvus / Postgres pool
+    _apply_parallel_add_data_points_patch()      # opt-in: overlap EdgeType embed w/ node-embed phase
+    _apply_fast_index_data_points_patch()        # opt-in: parallel Milvus collection creation + wider semaphore
+    _apply_max_chunk_tokens_patch()              # opt-in: cap chunk size -> shorter extraction critical path
+    _apply_neptune_pool_size_patch()             # raise boto max_pool_connections (multi-doc pool thrash)
+    _apply_lean_graph_schema_patch()             # opt-in: drop Node.description from LLM extraction schema
 
     # Thread node_name (app_id/NodeSet) into the RAG_COMPLETION & CHUNKS
     # retrievers so app-scoped search stops leaking other apps' chunks.

@@ -1,4 +1,4 @@
-# Cognee local INFRASTRUCTURE ONLY: Postgres + Memgraph + Milvus + MinIO.
+# Cognee local INFRASTRUCTURE ONLY: Postgres + Memgraph + Milvus + MinIO + Redis.
 # Application services (Cognee upstream, Enterprise Memory, Common Policy Engine)
 # run on the HOST from their own venv — they are deliberately not containerised here.
 # Matches defaults in scripts/bootstrap_cognee_postgres.py and upstream .env examples.
@@ -19,6 +19,8 @@
 #   Milvus:    http://localhost:19530  (gRPC; MILVUS_TRANSPORT=grpc)
 #   Cognee raw-file MinIO (S3 API):  http://localhost:9020  (console :9021)
 #     bucket: cognee-raw  (data/ system/ cache/ prefixes for upstream .env)
+#   Redis:     redis://localhost:6379  (conversation/session short-term memory;
+#              upstream .env: CACHING=true, CACHE_BACKEND=redis, CACHE_HOST/PORT)
 
 services:
   postgres:
@@ -136,6 +138,26 @@ services:
       retries: 3
     restart: unless-stopped
 
+  # Redis — coordination + short-term "conversation" memory (session_id) for
+  # cognee's search. Required for session memory to persist across turns; the
+  # upstream .env must set CACHING=true and CACHE_BACKEND=redis (CACHE_HOST=
+  # localhost, CACHE_PORT=6379). Vanilla Redis is enough — cognee stores session
+  # turns as JSON-encoded strings in plain Redis lists (no RediSearch/JSON module).
+  redis:
+    image: docker.io/library/redis:7-alpine
+    container_name: cognee-redis
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "6379:6379"
+    volumes:
+      - cognee_redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
   # NOTE: Application services (Common Policy Engine, Enterprise Memory) are
   # intentionally NOT defined here. This compose brings up INFRA ONLY.
   # Run the apps on the host from their own venv, e.g.:
@@ -146,6 +168,7 @@ services:
 
 volumes:
   cognee_postgres_data:
+  cognee_redis_data:
   cognee_raw_minio:
   cognee_milvus_etcd:
   cognee_milvus_minio:

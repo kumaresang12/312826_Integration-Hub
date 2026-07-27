@@ -37,7 +37,6 @@ from pydantic import BaseModel, Field
 from .. import metrics as M
 from .. import store
 from ..config import settings
-from ..upstream import get_upstream
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v1", tags=["metrics"])
@@ -132,19 +131,24 @@ def _last_built_iso(rec: dict[str, Any]) -> str | None:
 
 
 async def _stats_for(rec: dict[str, Any]) -> M.Stats:
-    """Fetch + derive graph stats; zeros if not built or upstream fails."""
+    """Graph stats from the snapshot cached at cognify completion.
+
+    Served from the ``cognify_stats`` column persisted by the cognify flow
+    (see ``collections._run``) rather than re-reading the graph, so the metrics
+    dashboard listing N collections no longer fans out N upstream ``/visualize``
+    reads against the shared Neptune graph. Zeros if not built (or cognified
+    before this cache existed — refreshed on its next cognify).
+    """
     if rec.get("cognify_status") != "succeeded":
         return M.Stats()
-    try:
-        graph = await get_upstream().get_graph_json(rec["name"])
-    except Exception as exc:  # noqa: BLE001 — stats are advisory, never fatal
-        logger.debug("metrics: get_graph_json(%s) failed: %s", rec.get("name"), exc)
-        return M.Stats()
-    return M.derive_stats(
-        graph,
-        chunk_types=settings.metrics_chunk_types,
-        document_types=settings.metrics_document_types,
-    )
+    cached = rec.get("cognify_stats") or {}
+    kwargs: dict[str, int] = {}
+    for k in ("documents", "chunks", "entities", "edges", "nodes"):
+        try:
+            kwargs[k] = int(cached.get(k, 0) or 0)
+        except (TypeError, ValueError):
+            kwargs[k] = 0
+    return M.Stats(**kwargs)
 
 
 def _assemble(rec: dict[str, Any], stats: M.Stats, now: datetime) -> CollectionMetricsOut:

@@ -117,6 +117,21 @@ class Settings:
     cognify_reconcile_enabled: bool = os.getenv("EM_COGNIFY_RECONCILE_ENABLED", "true").lower() == "true"
     cognify_reconcile_timeout_s: int = _int("EM_COGNIFY_RECONCILE_TIMEOUT_S", 1800)
     cognify_reconcile_poll_interval_s: int = _int("EM_COGNIFY_RECONCILE_POLL_INTERVAL_S", 15)
+    # Heartbeat while EM holds the (silent) cognify request open. Upstream sends
+    # NO bytes until it finishes, so without this EM logs nothing for minutes and
+    # a stuck run is indistinguishable from a working one. Every N seconds we log
+    # elapsed time + the live upstream node/edge counts, so cloud logs show EM is
+    # alive AND whether upstream is still building. 0 disables the heartbeat.
+    cognify_heartbeat_interval_s: int = _int("EM_COGNIFY_HEARTBEAT_INTERVAL_S", 30)
+    # Finite read timeout (seconds) for the cognify request itself. THE GAP this
+    # closes: with no timeout, a silently dropped connection that TCP keepalive
+    # fails to detect (common behind cloud LBs/ingress) hangs EM forever, so the
+    # background task never finishes and cognify_status is stuck at "running" —
+    # exactly the "upstream done, EM still processing" symptom. A finite ceiling
+    # forces httpx to raise a transport error, which routes into the reconcile
+    # path that confirms real completion via the graph. Must exceed the longest
+    # legitimate cognify. 0 = no timeout (legacy; relies solely on keepalive).
+    cognify_request_timeout_s: int = _int("EM_COGNIFY_REQUEST_TIMEOUT_S", 1800)
     upstream_datasets_path: str = os.getenv("COGNEE_UPSTREAM_DATASETS_PATH", "/api/v1/datasets")
     upstream_visualize_path: str = os.getenv("COGNEE_UPSTREAM_VISUALIZE_PATH", "/api/v1/visualize")
     # Native cognee retrieval endpoint (knowledge/document search).

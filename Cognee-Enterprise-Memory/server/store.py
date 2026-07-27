@@ -190,13 +190,19 @@ ALTER TABLE {schema}.em_repo_jobs ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPT
 -- EM tenant + policy bindings (Common Policy Engine integration)
 ALTER TABLE {schema}.em_collections ADD COLUMN IF NOT EXISTS tenant_id TEXT;
 ALTER TABLE {schema}.em_collections ADD COLUMN IF NOT EXISTS policy_bindings JSONB NOT NULL DEFAULT '[]'::jsonb;
+-- Cached graph-derived stats snapshot (documents, chunks, entities, edges, nodes)
+-- persisted at cognify completion. The datasets list serves these instead of
+-- re-reading each dataset's graph, so listing N collections no longer fans out
+-- N upstream /visualize graph reads against the shared Neptune graph.
+ALTER TABLE {schema}.em_collections ADD COLUMN IF NOT EXISTS cognify_stats JSONB NOT NULL DEFAULT '{{}}'::jsonb;
 """
 
 _SELECT_COLS = (
     "external_id AS id, name, description, visibility, document_types, metadata_fields,"
     " tenant_id, policy_bindings,"
     " created_at, updated_at,"
-    " cognify_status, cognify_started_at, cognify_finished_at, cognify_error"
+    " cognify_status, cognify_started_at, cognify_finished_at, cognify_error,"
+    " cognify_stats"
 )
 
 
@@ -221,6 +227,14 @@ def _row_to_dict(row: asyncpg.Record) -> dict[str, Any]:
             d[k] = []
     if d.get("policy_bindings") is None:
         d["policy_bindings"] = []
+    cs = d.get("cognify_stats")
+    if isinstance(cs, str):
+        try:
+            d["cognify_stats"] = json.loads(cs)
+        except ValueError:
+            d["cognify_stats"] = {}
+    elif cs is None:
+        d["cognify_stats"] = {}
     d["created_at"] = _utc_iso(d.get("created_at"))
     d["updated_at"] = _utc_iso(d.get("updated_at"))
     d["cognify_started_at"]  = _utc_iso(d.get("cognify_started_at"))
@@ -816,23 +830,31 @@ async def set_cognify_status(
     error: str | None = None,
     started: bool = False,
     finished: bool = False,
+    stats: dict[str, Any] | None = None,
 ) -> None:
     """Update the cognify state machine for a collection.
 
     status: 'running' | 'succeeded' | 'failed'
     started=True  → set cognify_started_at = now()
     finished=True → set cognify_finished_at = now()
+    stats         → cache the graph-derived stats snapshot (JSONB) so the
+                    datasets list can serve them without re-reading the graph.
     """
     pool = _get_pool()
     sets = ["cognify_status = $1", "cognify_error = $2"]
+    params: list[Any] = [status, error]
     if started:
         sets.append("cognify_started_at = now()")
         sets.append("cognify_finished_at = NULL")
     if finished:
         sets.append("cognify_finished_at = now()")
-    sql = f"UPDATE {_TABLE} SET {', '.join(sets)} WHERE name = $3"
+    if stats is not None:
+        params.append(json.dumps(stats))
+        sets.append(f"cognify_stats = ${len(params)}::jsonb")
+    params.append(name)
+    sql = f"UPDATE {_TABLE} SET {', '.join(sets)} WHERE name = ${len(params)}"
     async with pool.acquire() as conn:
-        await conn.execute(sql, status, error, name)
+        await conn.execute(sql, *params)
 
 
 # ── Repo / codify ingest jobs ─────────────────────────────────────────

@@ -83,10 +83,11 @@ class CogneeBackend(MemoryBackend):
         )
         # Custom transport so we can enable TCP keepalive on the socket — long
         # silent cognify waits otherwise risk an idle connection reset (~5 min).
+        keepalive_opts = _keepalive_socket_options()
         transport = httpx.AsyncHTTPTransport(
             limits=limits,
             retries=0,
-            socket_options=_keepalive_socket_options(),
+            socket_options=keepalive_opts,
         )
         self._http = httpx.AsyncClient(
             base_url=settings.upstream_url,
@@ -95,6 +96,29 @@ class CogneeBackend(MemoryBackend):
         )
         self._jwt: str | None = None
         self._jwt_lock = asyncio.Lock()
+        # Emit the resolved network/reconcile config once at startup. In the
+        # cloud this is the fastest way to confirm keepalive is actually enabled
+        # AND which fine-grained TCP_KEEP* knobs the running kernel exposed
+        # (they silently no-op on platforms that lack them, e.g. local Windows).
+        _fine = [
+            name for name in ("TCP_KEEPIDLE", "TCP_KEEPINTVL", "TCP_KEEPCNT")
+            if hasattr(socket, name)
+        ]
+        logger.info(
+            "cognee backend HTTP client ready — upstream=%s default_timeout=%ss "
+            "max_conn=%s max_keepalive=%s | tcp_keepalive=%s idle=%ss intvl=%ss cnt=%s "
+            "socket_opts=%s fine_grained_available=%s | reconcile=%s timeout=%ss poll=%ss "
+            "| cognify_request_timeout=%s heartbeat=%ss",
+            settings.upstream_url, settings.upstream_timeout,
+            settings.upstream_max_connections, settings.upstream_max_keepalive,
+            settings.upstream_tcp_keepalive, settings.upstream_tcp_keepalive_idle_s,
+            settings.upstream_tcp_keepalive_interval_s, settings.upstream_tcp_keepalive_count,
+            keepalive_opts, (_fine or "none"),
+            settings.cognify_reconcile_enabled, settings.cognify_reconcile_timeout_s,
+            settings.cognify_reconcile_poll_interval_s,
+            (f"{settings.cognify_request_timeout_s}s" if settings.cognify_request_timeout_s else "off (no timeout)"),
+            settings.cognify_heartbeat_interval_s,
+        )
 
     async def close(self) -> None:
         await self._http.aclose()
@@ -248,6 +272,49 @@ class CogneeBackend(MemoryBackend):
             raise BackendError(502, f"{_TRANSPORT_ERROR_PREFIX} {last_exc}")
         return resp  # type: ignore[return-value]
 
+    async def _request_with_heartbeat(
+        self, dataset_name: str, label: str, **request_kwargs: Any
+    ) -> httpx.Response:
+        """Run a long, silent upstream request (cognify) while logging progress.
+
+        Upstream streams nothing until the whole build finishes, so a healthy
+        multi-minute run and a hung/dropped connection look identical from EM —
+        both are just silence. Here we launch the request as a task and, every
+        ``cognify_heartbeat_interval_s`` seconds, log elapsed time plus the LIVE
+        upstream node/edge counts. That makes the cloud logs answer the two
+        questions we actually care about: "is EM still waiting?" and "is upstream
+        still building or has it gone quiet?". Purely observational — the request
+        itself is untouched and its result/exception propagates unchanged.
+        """
+        interval = settings.cognify_heartbeat_interval_s
+        task: asyncio.Task[httpx.Response] = asyncio.ensure_future(
+            self._request(**request_kwargs)
+        )
+        if interval <= 0:
+            return await task
+        start = time.monotonic()
+        beat = 0
+        try:
+            while True:
+                done, _ = await asyncio.wait({task}, timeout=interval)
+                if done:
+                    return task.result()
+                beat += 1
+                elapsed = time.monotonic() - start
+                counts = await self._graph_counts(dataset_name)
+                logger.info(
+                    "%s %s heartbeat#%d: still awaiting upstream response — "
+                    "elapsed=%.0fs upstream_graph=%s (keepalive=%s, hard_timeout=%s)",
+                    label, dataset_name, beat, elapsed,
+                    (f"{counts[0]} nodes/{counts[1]} edges" if counts else "unavailable"),
+                    settings.upstream_tcp_keepalive,
+                    (f"{settings.cognify_request_timeout_s}s"
+                     if settings.cognify_request_timeout_s else "off"),
+                )
+        except asyncio.CancelledError:
+            task.cancel()
+            raise
+
     # ── MemoryBackend impl ───────────────────────────────────────────
     async def list_datasets(self) -> list[dict[str, Any]]:
         resp = await self._request("GET", settings.upstream_datasets_path)
@@ -329,23 +396,37 @@ class CogneeBackend(MemoryBackend):
         base_total = (baseline[0] + baseline[1]) if baseline else 0
         interval = max(2, settings.cognify_reconcile_poll_interval_s)
         deadline = time.monotonic() + max(interval, settings.cognify_reconcile_timeout_s)
+        start = time.monotonic()
         prev_total: int | None = None
+        poll = 0
         while time.monotonic() < deadline:
             await asyncio.sleep(interval)
+            poll += 1
             counts = await self._graph_counts(dataset_name)
+            elapsed = time.monotonic() - start
             if counts is None:
+                logger.info(
+                    "reconcile %s: poll#%d (elapsed=%.0fs) — graph counts unavailable, retrying",
+                    dataset_name, poll, elapsed,
+                )
                 continue
             total = counts[0] + counts[1]
+            logger.info(
+                "reconcile %s: poll#%d (elapsed=%.0fs) — upstream_graph=%d nodes+edges "
+                "(baseline=%d, prev=%s)",
+                dataset_name, poll, elapsed, total, base_total, prev_total,
+            )
             if total > base_total and prev_total is not None and total == prev_total:
                 logger.info(
-                    "reconcile: %s graph settled at %d nodes+edges (baseline %d) — "
+                    "reconcile: %s graph settled at %d nodes+edges (baseline %d) after %.0fs — "
                     "treating dropped cognify as complete",
-                    dataset_name, total, base_total,
+                    dataset_name, total, base_total, elapsed,
                 )
                 return True
             prev_total = total
         logger.warning(
-            "reconcile: %s not confirmed complete within %ds (baseline=%d, last=%s)",
+            "reconcile: %s NOT confirmed complete within %ds (baseline=%d, last=%s) — "
+            "upstream may still be building or the graph never grew (incremental no-op?)",
             dataset_name, settings.cognify_reconcile_timeout_s, base_total, prev_total,
         )
         return False
@@ -360,12 +441,25 @@ class CogneeBackend(MemoryBackend):
         is not a reconcilable transport drop (caller should re-raise the
         original); raises ``504`` when the reconcile window elapses unconfirmed.
         """
-        if not settings.cognify_reconcile_enabled or not self._is_transport_drop(exc):
+        if not settings.cognify_reconcile_enabled:
+            logger.info(
+                "cognify %s failed (%s: %s) — reconcile disabled, propagating error",
+                dataset_name, exc.status, str(exc.detail)[:200],
+            )
+            return None
+        if not self._is_transport_drop(exc):
+            logger.info(
+                "cognify %s failed with a real upstream error (HTTP %s: %s) — not a "
+                "transport drop, propagating instead of reconciling",
+                dataset_name, exc.status, str(exc.detail)[:200],
+            )
             return None
         logger.warning(
             "cognify connection to upstream dropped for %s (%s) — upstream may still "
-            "be building; reconciling via graph stats instead of failing/retrying",
-            dataset_name, exc.detail,
+            "be building; reconciling via graph stats (baseline=%s, window=%ss, poll=%ss) "
+            "instead of failing/retrying",
+            dataset_name, exc.detail, baseline,
+            settings.cognify_reconcile_timeout_s, settings.cognify_reconcile_poll_interval_s,
         )
         if await self._await_cognify_completion(dataset_name, baseline):
             return {"status": "ok", "dataset": dataset_name, "reconciled": True}
@@ -382,12 +476,19 @@ class CogneeBackend(MemoryBackend):
         # dataset+pipeline. Sent explicitly so the flag is caller-controlled.
         body["incremental_loading"] = incremental
         baseline = await self._graph_counts(dataset_name) if settings.cognify_reconcile_enabled else None
+        logger.info(
+            "cognify %s: dispatching to upstream (incremental=%s, baseline=%s, timeout=%s)",
+            dataset_name, incremental, baseline,
+            (f"{settings.cognify_request_timeout_s}s" if settings.cognify_request_timeout_s else "none"),
+        )
         try:
-            resp = await self._request(
-                "POST",
-                settings.upstream_cognify_path,
+            resp = await self._request_with_heartbeat(
+                dataset_name,
+                "cognify",
+                method="POST",
+                path=settings.upstream_cognify_path,
                 json_body=body,
-                timeout=None,
+                timeout=(settings.cognify_request_timeout_s or None),
                 allow_transport_retry=False,
             )
         except BackendError as exc:
@@ -437,12 +538,19 @@ class CogneeBackend(MemoryBackend):
             body["ontology_b64"] = base64.b64encode(ontology[0]).decode("ascii")
             body["ontology_format"] = ontology[1]
         baseline = await self._graph_counts(dataset_name) if settings.cognify_reconcile_enabled else None
+        logger.info(
+            "cognify_routed %s: dispatching to upstream (incremental=%s, baseline=%s, timeout=%s)",
+            dataset_name, incremental, baseline,
+            (f"{settings.cognify_request_timeout_s}s" if settings.cognify_request_timeout_s else "none"),
+        )
         try:
-            resp = await self._request(
-                "POST",
-                settings.upstream_cognify_routed_path,
+            resp = await self._request_with_heartbeat(
+                dataset_name,
+                "cognify_routed",
+                method="POST",
+                path=settings.upstream_cognify_routed_path,
                 json_body=body,
-                timeout=None,
+                timeout=(settings.cognify_request_timeout_s or None),
                 allow_transport_retry=False,
             )
         except BackendError as exc:

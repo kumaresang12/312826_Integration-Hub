@@ -237,6 +237,28 @@ async def _collect_stats(dataset_name: str) -> dict[str, int]:
     return {**base, **comp}
 
 
+async def _list_stats(rec: dict[str, Any]) -> dict[str, Any]:
+    """Stats for the datasets LIST without re-reading the graph.
+
+    Graph-derived counts (documents/chunks/entities/edges/nodes) come from the
+    snapshot cached on the collection row at cognify completion (see ``_run``),
+    so listing N collections no longer fans out N upstream ``/visualize`` graph
+    reads against the shared Neptune graph. Store composition stays live because
+    it is a cheap local Postgres lookup (``em_files``) with no graph hit. A
+    collection cognified before this cache existed shows zero graph counts until
+    its next cognify; composition still reflects reality.
+    """
+    graph = {"documents": 0, "chunks": 0, "entities": 0, "edges": 0, "nodes": 0}
+    cached = rec.get("cognify_stats") or {}
+    for k in graph:
+        try:
+            graph[k] = int(cached.get(k, 0) or 0)
+        except (TypeError, ValueError):
+            graph[k] = 0
+    comp = await _store_composition(rec["name"])
+    return {**graph, **comp}
+
+
 # ── Endpoints ─────────────────────────────────────────────────────────
 @router.get("/policy-templates", response_model=list[PolicyTemplateOption])
 async def list_policy_templates(
@@ -424,10 +446,13 @@ def _derive_health(status: str | None, s: dict[str, int]) -> str:
 
 @router.get("/datasets", response_model=list[DatasetOut])
 async def list_datasets() -> list[DatasetOut]:
-    """List collections enriched with live graph stats and a derived trust score.
+    """List collections enriched with cached graph stats and a derived trust score.
 
-    Stats are fetched concurrently per dataset (bounded) by re-using
-    ``_collect_stats``. Failures degrade silently to zero counts.
+    Graph counts are served from the per-collection snapshot cached at cognify
+    completion (see ``_run``), NOT by reading each dataset's graph on every list.
+    This keeps the list cheap and, crucially, stops N collections from fanning
+    out N upstream ``/visualize`` reads against the shared Neptune graph while a
+    cognify is in flight. Store composition stays live (cheap local lookup).
     """
     upstream_ids = await _index_upstream()
     records = await store.list_all()
@@ -437,7 +462,7 @@ async def list_datasets() -> list[DatasetOut]:
         base = _merge(rec, upstream_ids.get(rec["name"]))
         if rec.get("cognify_status") == "succeeded":
             async with sem:
-                stats = await _collect_stats(rec["name"])
+                stats = await _list_stats(rec)
         else:
             stats = {"documents": 0, "chunks": 0, "entities": 0, "edges": 0, "nodes": 0}
         return DatasetOut(
@@ -1202,7 +1227,23 @@ async def cognify_collection(
                     logger.info("background improve %s succeeded: %s", n, str(imp)[:200])
                 except Exception as iexc:  # noqa: BLE001
                     logger.warning("background improve %s failed (non-fatal): %s", n, iexc)
-            await store.set_cognify_status(n, "succeeded", error=None, finished=True)
+
+            # Snapshot the freshly-built graph counts ONCE here (a single
+            # /visualize read for the dataset we just cognified) and cache them
+            # on the collection row. The datasets list then serves these cached
+            # numbers instead of re-reading every dataset's graph on each load.
+            graph_stats: dict[str, Any] | None = None
+            try:
+                full = await _collect_stats(n)
+                graph_stats = {
+                    k: int(full.get(k, 0) or 0)
+                    for k in ("documents", "chunks", "entities", "edges", "nodes")
+                }
+            except Exception as sexc:  # noqa: BLE001 — stats snapshot is best-effort
+                logger.warning("cognify %s: stats snapshot failed (non-fatal): %s", n, sexc)
+            await store.set_cognify_status(
+                n, "succeeded", error=None, finished=True, stats=graph_stats
+            )
 
             if (
                 _s.alerts_enabled
