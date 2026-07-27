@@ -83,7 +83,7 @@ def parse_resource_intent(content: str) -> dict:
     missing or malformed — this is intentional so enrichment fails
     safe (no enrichment) rather than firing on bad data.
     """
-    default = {"intent": "other", "search_query": ""}
+    default = {"intent": "other", "tool": None, "tool_args": None, "search_query": ""}
     if not content:
         return default
     match = _RESOURCE_INTENT_RE.search(content)
@@ -98,8 +98,21 @@ def parse_resource_intent(content: str) -> dict:
     intent = str(payload.get("intent", "other")).strip().lower()
     if intent not in ("learning", "other"):
         intent = "other"
+    tool = payload.get("tool")
+    tool = str(tool).strip() if isinstance(tool, str) and tool.strip() else None
+    tool_args = payload.get("tool_args")
+    if not isinstance(tool_args, dict) or not tool_args:
+        tool_args = None
     search_query = str(payload.get("search_query", "") or "").strip()
-    return {"intent": intent, "search_query": search_query}
+    logger.info(
+        "[RESOURCE_INTENT] Parsed marker — intent=%s | tool=%s | "
+        "tool_args_keys=%s | search_query=%r",
+        intent,
+        tool,
+        list(tool_args.keys()) if tool_args else None,
+        search_query,
+    )
+    return {"intent": intent, "tool": tool, "tool_args": tool_args, "search_query": search_query}
 
 
 def strip_resource_intent(content: str) -> str:
@@ -217,26 +230,26 @@ async def enrich_with_video_resources(
     tenant_config: "TenantConfig",
     timeout: float = 10.0,
     search_query: str | None = None,
+    tool_name: str | None = None,
+    tool_args: dict | None = None,
 ) -> str:
     """Enrich an LLM fallback response with up to 3 verified YouTube watch URLs.
 
-    This is the main entry point called from the ask-mode fallback flow.
+    The LLM chooses the MCP tool (via the RESOURCE_INTENT marker ``tool`` field)
+    and provides tool_args matching that tool's schema. The backend validates the
+    tool exists in the MCP registry and executes it directly.
 
     Args:
-        user_query: The user's original question text. Used only for the
-            trivial-query skip check (greetings / single words).
-        llm_content: The LLM-generated response (may contain hallucinated URLs).
+        user_query: Raw user question — used as fallback search query.
+        llm_content: LLM response (may contain hallucinated URLs).
         tenant_config: Tenant configuration (for LiteLLM proxy URL).
-        timeout: Max seconds to wait for the web_search call.
-        search_query: Optional LLM-generated YouTube search query, extracted
-            from the ``RESOURCE_INTENT`` marker. When provided and non-empty,
-            it replaces ``user_query`` as the web_search input, giving
-            markedly better YouTube results than raw enterprise phrasing.
-            Falls back to ``user_query`` when None or empty.
+        timeout: Max seconds to wait for the MCP tool call.
+        search_query: Fallback search query when tool_args is not provided.
+        tool_name: MCP tool chosen by the LLM via the RESOURCE_INTENT marker.
+        tool_args: Tool arguments built by the LLM to match the chosen tool's schema.
 
     Returns:
-        The enriched content with real YouTube watch URLs, or the original
-        content (with hallucinated URLs stripped) if web_search fails.
+        Enriched content with real YouTube watch URLs, or original content on failure.
     """
     enabled = os.getenv("ENABLE_RESOURCE_ENRICHMENT", "true").strip().lower()
     if enabled not in ("true", "1", "yes", "on"):
@@ -244,8 +257,15 @@ async def enrich_with_video_resources(
         return llm_content
 
     # Prefer the LLM-generated YouTube search query when available.
+    # Note: when tool_args is provided by the LLM, video_query is only used
+    # as a label in logs — the actual MCP call uses tool_args directly.
     video_query = (search_query or "").strip() or user_query
-    if search_query:
+    if tool_args and isinstance(tool_args, dict):
+        logger.info(
+            "[RESOURCE_ENRICHMENT] LLM provided tool_args directly — "
+            "search_query field not needed (query embedded in tool_args)",
+        )
+    elif search_query:
         logger.info(
             "[RESOURCE_ENRICHMENT] Using LLM search_query for YouTube search: %r "
             "(original user query: %r)",
@@ -253,7 +273,8 @@ async def enrich_with_video_resources(
         )
     else:
         logger.info(
-            "[RESOURCE_ENRICHMENT] No LLM search_query — falling back to user query: %r",
+            "[RESOURCE_ENRICHMENT] No LLM search_query or tool_args — "
+            "falling back to user query: %r",
             video_query,
         )
 
@@ -270,12 +291,11 @@ async def enrich_with_video_resources(
     ).rstrip()
 
     try:
-        from core.mcp_connector import MCPConnector
+        from core.mcp_connector import MCPConnector, get_tool_server_map
         from core.mcp_executor import MCPExecutor
 
-        # Warm the tool_server_map cache so web_search resolves to the
-        # correct MCP server ID (parallel_ai_search).  Without this, the
-        # executor falls back to DEFAULT_MCP_SERVER_ID and returns 403.
+        # Warm the tool_server_map cache so tool names resolve to the correct
+        # MCP server IDs.  Without this the executor falls back to DEFAULT_MCP_SERVER_ID.
         _cache_connector = MCPConnector(
             tenant_config=tenant_config,
             include_mcp_tools=True,
@@ -288,25 +308,59 @@ async def enrich_with_video_resources(
             allowed_server_ids=tenant_config.mcp_server_urls,
         )
 
-        # Single video search scoped to youtube.com via site: operator —
-        # uses the LLM-generated search_query when available (much better
-        # YouTube signal), otherwise falls back to the raw user query.
-        # Multiple queries are issued so enough results survive the
-        # playlist/channel filter to yield 3 watchable URLs.
+        # Resolve which MCP tool to call and what args to pass.
+        # The LLM specifies both via the RESOURCE_INTENT marker.
+        # Fall back to a default web_search call when the LLM omits them.
+        _tool_registry = get_tool_server_map()
+        _tool = (tool_name or "").strip()
+        _args = tool_args if isinstance(tool_args, dict) and tool_args else None
+
+        if _tool and _tool in _tool_registry:
+            logger.info(
+                "[RESOURCE_ENRICHMENT] LLM selected tool=%r (in registry) with %d args",
+                _tool, len(_args) if _args else 0,
+            )
+        else:
+            if _tool and _tool not in _tool_registry:
+                logger.warning(
+                    "[RESOURCE_ENRICHMENT] LLM-selected tool %r not in MCP registry — "
+                    "falling back to web_search",
+                    _tool,
+                )
+            elif not _tool:
+                logger.info(
+                    "[RESOURCE_ENRICHMENT] No tool selected by LLM (tool=null/empty) — "
+                    "falling back to web_search",
+                )
+            # ── Fallback to web_search when LLM picks no/unknown tool ──
+            _tool = "web_search"
+            _args = None
+
+        # Build default web_search args when the LLM did not provide tool_args
+        if _args is None:
+            _args = {
+                "objective": f"Find YouTube tutorial videos about: {video_query}",
+                "search_queries": [
+                    f"site:youtube.com {video_query}",
+                    f"{video_query} youtube tutorial",
+                    f"{video_query} youtube video watch",
+                ],
+            }
+            logger.info(
+                "[RESOURCE_ENRICHMENT] No tool_args from LLM — using default web_search args"
+            )
+
         try:
             video_raw = await asyncio.wait_for(
-                executor.call("web_search", {
-                    "objective": (
-                        f"Find the best individual YouTube videos for '{video_query}'. "
-                        "Exclude playlists, channels, and Shorts where possible."
-                    ),
-                    "search_queries": [
-                        f'site:youtube.com/watch "{video_query}"',
-                        f'site:youtube.com/watch {video_query} tutorial',
-                        f'site:youtube.com/watch {video_query} explained'
-                    ],
-                }),
+                executor.call(_tool, _args),
                 timeout=timeout,
+            )
+            logger.info(
+                "[RESOURCE_ENRICHMENT] Called tool=%r for query=%r", _tool, video_query
+            )
+            logger.info(
+                "[RESOURCE_ENRICHMENT] tool_args sent to MCP — %s",
+                json.dumps(_args, indent=2),
             )
         except (TimeoutError, asyncio.TimeoutError) as exc:
             logger.warning(
@@ -323,8 +377,8 @@ async def enrich_with_video_resources(
 
         if not isinstance(video_raw, dict):
             logger.info(
-                "[RESOURCE_ENRICHMENT] Unexpected web_search response type: %s",
-                type(video_raw).__name__,
+                "[RESOURCE_ENRICHMENT] Unexpected %s response type: %s",
+                _tool, type(video_raw).__name__,
             )
             return cleaned_content
 
@@ -335,8 +389,8 @@ async def enrich_with_video_resources(
         ][:_MAX_VIDEO_RESULTS]
 
         logger.info(
-            "[RESOURCE_ENRICHMENT] web_search returned %d results, %d watchable, keeping top %d",
-            len(all_video), len(video_results), len(video_results),
+            "[RESOURCE_ENRICHMENT] %s returned %d results, %d watchable, keeping top %d",
+            _tool, len(all_video), len(video_results), len(video_results),
         )
 
         if not video_results:
@@ -356,6 +410,6 @@ async def enrich_with_video_resources(
 
     except Exception as exc:
         logger.warning(
-            "[RESOURCE_ENRICHMENT] web_search enrichment failed (non-fatal): %s", exc
+            "[RESOURCE_ENRICHMENT] enrichment failed (non-fatal): %s", exc
         )
         return cleaned_content
