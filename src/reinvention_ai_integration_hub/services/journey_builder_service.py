@@ -1542,57 +1542,111 @@ class JourneyBuilderService:
                     "Be clear, concise, and professionally toned. "
                     "Do not mention that enterprise memory was unavailable. "
                     "Do not use emojis or decorative characters.\n\n"
+                )
+
+                # ── Fetch live MCP tools to inject into the RESOURCE_INTENT prompt ────
+                # The LLM reads this list and decides which tool to call + builds args.
+                try:
+                    from core.mcp_connector import MCPConnector as _MCPConnector
+                    _enrich_connector = _MCPConnector(
+                        tenant_config=tenant_config, include_mcp_tools=True,
+                    )
+                    # Use _fetch_mcp_tools() directly instead of _get_tenant_tools()
+                    # so that mcp_allowed_tools (tenant tool-name allowlist) does NOT
+                    # filter out tools here. Enrichment tool selection is LLM-driven
+                    # and should see all tools registered for the tenant's MCP servers,
+                    # regardless of the allowlist (which controls agentic journey tools).
+                    _all_fetched = _enrich_connector._fetch_mcp_tools()
+                    # Still restrict to the tenant's allowed server IDs.
+                    from core.mcp_connector import _mcp_tool_registry
+                    _server_map = _mcp_tool_registry.get("tool_server_map", {})
+                    _allowed_sids = set(tenant_config.mcp_server_urls or [])
+                    _all_tenant_tools = [
+                        t for t in _all_fetched
+                        if not _allowed_sids
+                        or _server_map.get(t.get("function", {}).get("name", "")) in _allowed_sids
+                    ]
+                    _enrich_tool_lines = []
+                    for _et in _all_tenant_tools:
+                        _fn = _et.get("function", {})
+                        _tname = _fn.get("name", "")
+                        if not _tname:
+                            continue
+                        _tdesc = (_fn.get("description", "") or "").split("\n")[0].strip()[:120]
+                        _tparams = _fn.get("parameters", {})
+                        _tprops = _tparams.get("properties", {})
+                        _treq = _tparams.get("required", [])
+                        _schema_parts = []
+                        for _pn, _pd in _tprops.items():
+                            _pt = _pd.get("type", "any")
+                            if _pt == "array":
+                                _pt = f"array[{_pd.get('items', {}).get('type', 'any')}]"
+                            _req_m = "[required]" if _pn in _treq else "[optional]"
+                            _pdesc = (_pd.get("description", "") or "").split("\n")[0].strip()[:60]
+                            _schema_parts.append(f"      {_pn} ({_pt} {_req_m}): {_pdesc}")
+                        _enrich_tool_lines.append(
+                            f'  \u2022 "{_tname}": {_tdesc}\n' + "\n".join(_schema_parts)
+                        )
+                    _enrichment_tools_block = "\n".join(_enrich_tool_lines) if _enrich_tool_lines else "  (none available)"
+                    _tool_names_for_llm = [line.split('"')[1] for line in _enrich_tool_lines]
+                    logger.info(
+                        "[ASK_MODE] Enrichment tools available to LLM — %d tool(s): %s",
+                        len(_enrich_tool_lines),
+                        _tool_names_for_llm,
+                    )
+                    if not _enrich_tool_lines:
+                    #     logger.info(
+                    #         "[ASK_MODE] Enrichment tool schemas sent to LLM:\n%s",
+                    #         _enrichment_tools_block,
+                    #     )
+                    # else:
+                        logger.warning(
+                            "[ASK_MODE] No enrichment tools visible to LLM — "
+                            "LLM will not be able to select a tool (tool=null expected)",
+                        )
+                except Exception as _tool_fetch_err:
+                    _enrichment_tools_block = "  (unavailable)"
+                    logger.warning(
+                        "[ASK_MODE] Failed to fetch enrichment tools for prompt — "
+                        "LLM will see no tools, fallback to web_search will apply: %s",
+                        _tool_fetch_err,
+                    )
+
+                _llm_fallback_prompt += (
                     "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n"
                     "MANDATORY RESOURCE_INTENT MARKER — APPEND TO EVERY REPLY\n"
                     "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n"
-                    "At the VERY END of every response, on its own line, you "
-                    "MUST append a hidden HTML-comment marker containing a "
-                    "single JSON object that classifies the user's query. "
-                    "This marker is invisible to the user (HTML comments do "
-                    "not render in markdown) and is used by the backend to "
-                    "decide whether to attach YouTube learning videos.\n\n"
-                    "EXACT FORMAT (one line, no extra whitespace inside the comment):\n"
-                    "<!-- RESOURCE_INTENT {\"intent\":\"learning\",\"search_query\":\"...\"} -->\n\n"
-                    "Rules:\n"
+                    "At the VERY END of every response you MUST append a hidden "
+                    "HTML-comment marker. The backend reads this marker to call "
+                    "the right MCP tool for resource enrichment.\n\n"
+                    "AVAILABLE MCP TOOLS FOR ENRICHMENT:\n"
+                ) + _enrichment_tools_block + (
+                    "\n\nEXACT FORMAT (one line, no line breaks inside the comment):\n"
+                    '<!-- RESOURCE_INTENT {"intent":"learning","tool":"<name>","tool_args":{<args>}} -->\n\n'
+                    "RULES:\n"
                     "1. `intent` MUST be exactly one of:\n"
                     "   - \"learning\" — the user is asking about learning, understanding, or getting help with ANY technology, skill, "
                     "framework, language, tool, concept, software, methodology, or knowledge domain. This includes BOTH explicit AND implicit learning requests:\n"
-                    "     EXPLICIT LEARNING: \"how do I learn X\", \"tutorial on X\", \"teach me X\", \"explain X\", \"what is X\"\n"
-                    "     IMPLICIT LEARNING: \"help me with X\", \"tell me about X\", \"how does X work\", \"X guide\", \"X best practices\", \"X course\", \"X overview\", \"X basics\", \"X fundamentals\"\n"
-                    "     INCLUDES: Any technology, framework, language (React, Kubernetes, Docker, Python, AWS, Azure, etc.), software engineering concepts, methodologies, tools, and professional skills.\n"
-                    "     EXAMPLES: \"help me with react\", \"tell me about docker\", \"how does oauth work\", \"kubernetes best practices\", \"explain microservices\", \"what is machine learning\", \"node.js guide\"\n"
-                    "   - \"other\" — anything else. This includes questions about specific Accenture solutions/assets/services, enterprise products, client-specific work, industry/business strategy, personal off-topic questions, off-topic refusals, greetings, and short acknowledgements.\n"
-                    "     IMPORTANT: If the query contains ANY technology/skill name (React, Python, Kubernetes, etc.) combined with help/learn/understand intent, it is ALWAYS \"learning\" regardless of other context.\n"
-                    "2. `search_query` is REQUIRED when `intent`=\"learning\" — "
-                    "produce a concise YouTube-friendly search query "
-                    "(3-8 words) that would surface popular, high-quality, or official tutorial "
-                    "videos for the user's question. Add words like "
-                    "\"official\", \"full course\", \"beginner\", \"from scratch\", "
-                    "\"complete guide\", \"best practices\", \"tutorial\", \"walkthrough\", \"explained\", or \"guide\" where "
-                    "helpful. Strip proprietary or client-specific proper "
-                    "nouns that would not appear in public tutorials. "
-                    "Prefer broadly used technology terms over internal project names.\n"
-                    "3. When `intent`=\"other\", set `search_query` to an "
-                    "empty string: \"search_query\":\"\".\n"
-                    "4. The marker MUST be valid JSON inside the HTML "
-                    "comment. Use straight double quotes. No trailing "
-                    "commas. No line breaks inside the JSON.\n"
-                    "5. Place the marker on the final line of your reply, "
-                    "after all normal content. Nothing may follow it.\n"
-                    "6. Emit the marker on EVERY reply — even greetings, "
-                    "refusals, and short acknowledgements (use intent="
-                    "\"other\" for those).\n\n"
+                    "     EXPLICIT: \"how do I learn X\", \"tutorial on X\", \"teach me X\", \"explain X\", \"what is X\"\n"
+                    "     IMPLICIT: \"help me with X\", \"tell me about X\", \"how does X work\", \"X guide\", \"X best practices\"\n"
+                    "     INCLUDES: React, Kubernetes, Docker, Python, AWS, Azure, and all tech/engineering topics.\n"
+                    "   - \"other\" — Accenture solutions, enterprise products, client work, greetings, refusals, off-topic.\n"
+                    "     IMPORTANT: Any query with a tech/skill name + learn/help/understand intent is ALWAYS \"learning\".\n"
+                    "2. `tool`: when intent=\"learning\", select the BEST tool from the list above for this query.\n"
+                    "   When intent=\"other\", set tool to null.\n"
+                    "3. `tool_args`: fill the args object EXACTLY matching the chosen tool's schema.\n"
+                    "   For search tools: craft the args to find YouTube tutorial videos about the topic.\n"
+                    "   When intent=\"other\", set tool_args to {}.\n"
+                    "4. Marker MUST be valid JSON. Straight double quotes. No trailing commas. No line breaks.\n"
+                    "5. Place on the FINAL line of your reply. Nothing follows it.\n"
+                    "6. Emit on EVERY reply — even greetings and refusals.\n\n"
                     "Examples:\n"
-                    "  User: \"How do I learn Kubernetes ingress?\"\n"
-                    "  → <!-- RESOURCE_INTENT {\"intent\":\"learning\",\"search_query\":\"kubernetes ingress tutorial\"} -->\n"
-                    "  User: \"help me with react\"\n"
-                    "  → <!-- RESOURCE_INTENT {\"intent\":\"learning\",\"search_query\":\"react tutorial for beginners\"} -->\n"
-                    "  User: \"tell me about docker\"\n"
-                    "  → <!-- RESOURCE_INTENT {\"intent\":\"learning\",\"search_query\":\"docker complete guide\"} -->\n"
+                    "  User: \"How do I learn Kubernetes?\"\n"
+                    '  → <!-- RESOURCE_INTENT {"intent":"learning","tool":"web_search","tool_args":{"objective":"Find YouTube Kubernetes tutorials","search_queries":["site:youtube.com kubernetes tutorial","kubernetes complete guide youtube"]}} -->\n'
                     "  User: \"What is Accenture ALIP?\"\n"
-                    "  → <!-- RESOURCE_INTENT {\"intent\":\"other\",\"search_query\":\"\"} -->\n"
+                    '  → <!-- RESOURCE_INTENT {"intent":"other","tool":null,"tool_args":{}} -->\n'
                     "  User: \"Hi\"\n"
-                    "  → <!-- RESOURCE_INTENT {\"intent\":\"other\",\"search_query\":\"\"} -->"
+                    '  → <!-- RESOURCE_INTENT {"intent":"other","tool":null,"tool_args":{}} -->'
                 )
  
 
@@ -2058,19 +2112,26 @@ class JourneyBuilderService:
                 if _ask_skill_name in ("llm_general", "ask_mode") and not _ask_result.has_context:
                     try:
                         from services.resource_enrichment_service import (
-                            enrich_with_tavily_resources,
+                            enrich_with_video_resources,
                             parse_resource_intent,
                             strip_resource_intent,
                         )
 
                         _resource_intent = parse_resource_intent(_full)
                         _intent_label = _resource_intent.get("intent", "other")
+                        _llm_tool_name = _resource_intent.get("tool")
+                        _llm_tool_args = _resource_intent.get("tool_args")
                         _llm_search_query = _resource_intent.get("search_query", "")
                         logger.info(
                             "[ASK_MODE] RESOURCE_INTENT marker parsed — "
-                            "intent=%s, search_query=%r",
+                            "intent=%s, tool=%s, search_query=%r",
                             _intent_label,
+                            _llm_tool_name,
                             _llm_search_query,
+                        )
+                        logger.info(
+                            "[ASK_MODE] RESOURCE_INTENT tool_args — %s",
+                            json.dumps(_llm_tool_args, indent=2) if _llm_tool_args else "(none — will use fallback)",
                         )
 
                         _enrich_user_query = ""
@@ -2085,7 +2146,7 @@ class JourneyBuilderService:
 
                         # Strip the marker from the visible content BEFORE
                         # enrichment so it never leaks to the client even if
-                        # the Tavily call fails or returns no videos.
+                        # the web_search call fails or returns no videos.
                         _full = strip_resource_intent(_full)
                         _buffered_formatted = [
                             {"type": "content", "content": _full}
@@ -2095,11 +2156,13 @@ class JourneyBuilderService:
                             _intent_label == "learning"
                             and _enrich_user_query
                         ):
-                            _enriched_full = await enrich_with_tavily_resources(
+                            _enriched_full = await enrich_with_video_resources(
                                 user_query=_enrich_user_query,
                                 llm_content=_full,
                                 tenant_config=tenant_config,
                                 search_query=_llm_search_query,
+                                tool_name=_llm_tool_name,
+                                tool_args=_llm_tool_args,
                             )
                             if _enriched_full != _full:
                                 # Rebuild buffered events with enriched content
@@ -2108,7 +2171,7 @@ class JourneyBuilderService:
                                     {"type": "content", "content": _full}
                                 ]
                                 logger.info(
-                                    "[ASK_MODE] Response enriched with Tavily resources — %d chars",
+                                    "[ASK_MODE] Response enriched with video resources — %d chars",
                                     len(_full),
                                 )
                         else:
