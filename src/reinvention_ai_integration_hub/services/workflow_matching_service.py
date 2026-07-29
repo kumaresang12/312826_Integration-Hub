@@ -93,7 +93,7 @@ class WorkflowMatchingService:
         Uses model_name from parameter, env var AGENT_MATCHING_MODEL, or default.
         """
         # Determine the model to use
-        effective_model = model_name or os.getenv("AGENT_MATCHING_MODEL")
+        effective_model = os.getenv("AGENT_MATCHING_MODEL")
 
         # Only create new matcher if none exists or model has changed
         if self._single_shot_matcher is None or (
