@@ -91,7 +91,7 @@ class SingleShotAgentMatcher:
     ) -> None:
         self._agent_service = agent_registry_service or get_agent_registry_service()
         self._tenant_repo = tenant_repository or TenantConfigRepository()
-        self.model_name = os.getenv(
+        self.model_name = model_name or os.getenv(
             "AGENT_MATCHING_MODEL", "bedrock-claude-sonnet-4-5"
         )
 
