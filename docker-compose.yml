@@ -27,10 +27,20 @@ services:
       
       # Optional: Agentic Mode
       - AGENTIC_MODE_ENABLED=${AGENTIC_MODE_ENABLED:-true}
-    
+
+      # OpenTelemetry Configuration
+      - OTEL_SERVICE_NAME=integration-hub
+      - OTEL_EXPORTER_OTLP_ENDPOINT=http://ih-otel-collector:4318
+      - OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf
+      - OTEL_TRACES_EXPORTER=otlp
+      - OTEL_METRICS_EXPORTER=otlp
+      - OTEL_PYTHON_LOGGING_AUTO_INSTRUMENTATION_ENABLED=true
+
     depends_on:
       postgres:
         condition: service_healthy
+      ih-otel-collector:
+        condition: service_started
     
     # Optional: Mount skills directory for development (comment out for production)
     # volumes:
@@ -54,6 +64,17 @@ services:
         reservations:
           cpus: '1'
           memory: 512M
+
+  ih-otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.110.0
+    container_name: ih-otel-collector
+    command: ["--config=/etc/otel-collector-config.yaml"]
+    volumes:
+      - ./otel-collector-config.yaml:/etc/otel-collector-config.yaml
+    ports:
+      - "4319:4318"  # HTTP endpoint (external access, avoid conflict with host)
+      - "4320:4317"  # gRPC endpoint (external access, avoid conflict with host)
+    restart: unless-stopped
 
   postgres:
     image: postgres:15-alpine

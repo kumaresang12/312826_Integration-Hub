@@ -20,6 +20,9 @@ COPY requirements.txt ./
 # Install Python dependencies
 RUN pip install --no-cache-dir -r requirements.txt
 
+# Install and bootstrap OpenTelemetry auto-instrumentation libraries
+RUN opentelemetry-bootstrap -a install
+
 # Copy application code
 COPY . .
 
@@ -47,7 +50,8 @@ EXPOSE 8000
 
 # Set environment variables (override in production as needed)
 ENV PYTHONUNBUFFERED=1
+ENV PYTHONPATH=/app
 ENV RUN_ALEMBIC_ON_STARTUP=false
 
 ENTRYPOINT ["/entrypoint.sh"]
-CMD ["uvicorn", "src.reinvention_ai_integration_hub.app:app", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["opentelemetry-instrument", "uvicorn", "src.reinvention_ai_integration_hub.app:app", "--host", "0.0.0.0", "--port", "8000"]

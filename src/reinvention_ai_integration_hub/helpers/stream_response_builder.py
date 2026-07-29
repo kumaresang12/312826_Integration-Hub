@@ -18,7 +18,8 @@ from typing import Any
 from helpers.event_builder import EventBuilder, EventMapper
 from helpers.journey_context_tracker import JourneyContextTracker
 from helpers.metadata_builder import MetadataBuilder
-from utils.control_team_event_emitter import emit_control_team_event, get_event_trace_id
+from utils.control_team_event_emitter import get_event_trace_id  # emit_control_team_event removed — using OTel spans instead
+from utils.ih_otel import record_stream_completed
 
 logger = logging.getLogger(__name__)
 
@@ -281,7 +282,7 @@ class StreamResponseBuilder:
             timestamp=self.context.start_time,
             **self.context.custom_metadata,
         )
-        emit_control_team_event(event)
+        # emit_control_team_event(event)  # Kafka event removed — OTel auto-instruments HTTP span
         return self.format_sse_event(event)
 
     def build_stream_end_event(self) -> str:
@@ -328,7 +329,14 @@ class StreamResponseBuilder:
             total_characters=len(self.context.total_content),
             **self.context.custom_metadata,
         )
-        emit_control_team_event(event)
+        # emit_control_team_event(event)  # Kafka event removed — OTel span emitted below
+        record_stream_completed(
+            latency_ms=int((time.time() - self.context.start_time) * 1000),
+            total_chunks=self.context.chunk_index,
+            total_characters=len(self.context.total_content),
+            task_name=task_type,
+            model=self.context.model,
+        )
         return self.format_sse_event(event)
 
     def build_journey_detected_event(self) -> str:

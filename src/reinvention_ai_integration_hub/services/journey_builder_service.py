@@ -35,8 +35,10 @@ from helpers.claude_skill_loader import (
 from helpers.event_builder import EventBuilder, TaskResponse, TaskType
 from helpers.metadata_builder import MetadataBuilder
 from helpers.stream_response_builder import StreamResponseBuilder, summarize_thinking
-from utils.control_team_event_emitter import (
-    emit_control_team_event,
+from utils.ih_otel import (  # Kafka control-team events replaced with OTel spans
+    record_stream_completed,
+    record_journey_execution_completed,
+    record_journey_execution_failed,
 )
 from models.chat_completion import (
     AgenticState,
@@ -2199,7 +2201,13 @@ class JourneyBuilderService:
                     total_chunks=1,
                     total_characters=len(_full),
                 )
-                emit_control_team_event(_ask_stream_end_event)
+                # emit_control_team_event(_ask_stream_end_event)  # Kafka event removed
+                record_stream_completed(
+                    latency_ms=_elapsed,
+                    total_chunks=1,
+                    total_characters=len(_full),
+                    task_name="ask_mode",
+                )
                 yield f"data: {json.dumps(_ask_stream_end_event)}\n\n"
                 yield "data: [DONE]\n\n"
                 return
@@ -2403,7 +2411,13 @@ class JourneyBuilderService:
                     total_chunks=1,
                     total_characters=len(_wfask_full_reply),
                 )
-                emit_control_team_event(_wfask_stream_end_event)
+                # emit_control_team_event(_wfask_stream_end_event)  # Kafka event removed
+                record_stream_completed(
+                    latency_ms=_wfask_elapsed,
+                    total_chunks=1,
+                    total_characters=len(_wfask_full_reply),
+                    task_name="workflow_ask_mode",
+                )
                 yield f"data: {json.dumps(_wfask_stream_end_event)}\n\n"
                 yield "data: [DONE]\n\n"
                 return
@@ -4471,7 +4485,24 @@ class JourneyBuilderService:
                                     'total_characters': 0,
                                     'timestamp': datetime.utcnow().isoformat(),
                                 }
-                                emit_control_team_event(_stream_end_event)
+                                # emit_control_team_event(_stream_end_event)  # Kafka event removed
+                                _exec_latency_ms = int((_exec_time.time() - _exec_start) * 1000)
+                                if execution_failed:
+                                    record_journey_execution_failed(
+                                        steps_completed=execution_counts['steps_completed'],
+                                        steps_failed=execution_counts['steps_failed'],
+                                        steps_skipped=execution_counts['steps_skipped'],
+                                        total_steps=execution_counts['total_steps'],
+                                        latency_ms=_exec_latency_ms,
+                                    )
+                                else:
+                                    record_journey_execution_completed(
+                                        steps_completed=execution_counts['steps_completed'],
+                                        steps_failed=execution_counts['steps_failed'],
+                                        steps_skipped=execution_counts['steps_skipped'],
+                                        total_steps=execution_counts['total_steps'],
+                                        latency_ms=_exec_latency_ms,
+                                    )
                                 yield f"data: {json.dumps(_stream_end_event)}\n\n"
 
                                 if execution_failed:
@@ -6886,7 +6917,24 @@ class JourneyBuilderService:
                 'total_characters': 0,
                 'timestamp': datetime.utcnow().isoformat(),
             }
-            emit_control_team_event(_stream_end_event)
+            # emit_control_team_event(_stream_end_event)  # Kafka event removed
+            _exec_latency_ms_b = int((_exec_time.time() - _exec_start) * 1000)
+            if execution_failed:
+                record_journey_execution_failed(
+                    steps_completed=execution_counts['steps_completed'],
+                    steps_failed=execution_counts['steps_failed'],
+                    steps_skipped=execution_counts['steps_skipped'],
+                    total_steps=execution_counts['total_steps'],
+                    latency_ms=_exec_latency_ms_b,
+                )
+            else:
+                record_journey_execution_completed(
+                    steps_completed=execution_counts['steps_completed'],
+                    steps_failed=execution_counts['steps_failed'],
+                    steps_skipped=execution_counts['steps_skipped'],
+                    total_steps=execution_counts['total_steps'],
+                    latency_ms=_exec_latency_ms_b,
+                )
             yield f"data: {json.dumps(_stream_end_event)}\n\n"
 
             if execution_failed:
@@ -7076,7 +7124,24 @@ class JourneyBuilderService:
                 'total_characters': 0,
                 'timestamp': datetime.utcnow().isoformat(),
             }
-            emit_control_team_event(_stream_end_event)
+            # emit_control_team_event(_stream_end_event)  # Kafka event removed
+            _exec_latency_ms_c = int((_exec_time.time() - _exec_start) * 1000)
+            if execution_failed:
+                record_journey_execution_failed(
+                    steps_completed=execution_counts['steps_completed'],
+                    steps_failed=execution_counts['steps_failed'],
+                    steps_skipped=execution_counts['steps_skipped'],
+                    total_steps=execution_counts['total_steps'],
+                    latency_ms=_exec_latency_ms_c,
+                )
+            else:
+                record_journey_execution_completed(
+                    steps_completed=execution_counts['steps_completed'],
+                    steps_failed=execution_counts['steps_failed'],
+                    steps_skipped=execution_counts['steps_skipped'],
+                    total_steps=execution_counts['total_steps'],
+                    latency_ms=_exec_latency_ms_c,
+                )
             yield f"data: {json.dumps(_stream_end_event)}\n\n"
 
             if execution_failed:
