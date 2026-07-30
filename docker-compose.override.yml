@@ -1,0 +1,32 @@
+# Local-dev overrides — applied automatically by docker compose alongside docker-compose.yml.
+# Fixes two things the base file cannot handle:
+#   1. Services that the container must reach on the HOST (EM on 8002, Canvas on 8001,
+#      Temporal on 7233) — replace localhost with host.docker.internal.
+#   2. Missing env vars (OTEL_LOGS_EXPORTER, app-specific config) that only live in .env.
+version: '3.8'
+
+services:
+  journey-builder-api:
+    # Inject every var from .env into the container.
+    # Explicit environment entries below override any clashing .env values.
+    env_file: .env
+    environment:
+      # --- Docker networking fixes ---
+      # Postgres: use the Docker compose service (not localhost)
+      - DATABASE_URL=postgresql://postgres:password@postgres:5432/integration_hub_db
+      # EM: bound on the host via SSH tunnel — host.docker.internal reaches it from inside Docker
+      - DOCUMENT_API_BASE_URL=http://host.docker.internal:8002
+      # Canvas BFF (ASL): running on the host
+      - ASL_URL=http://host.docker.internal:8001
+      # Temporal: if running on the host
+      - EXECUTOR_TEMPORAL_ADDRESS=host.docker.internal:7233
+      # IH execution service is the container itself — localhost works fine here
+      - EXECUTION_SERVICE_URL=http://localhost:8000
+      # --- OTel: sidecar collector handles forwarding to HyperDX ---
+      - OTEL_SERVICE_NAME=integration-hub
+      - OTEL_EXPORTER_OTLP_ENDPOINT=http://ih-otel-collector:4318
+      - OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf
+      - OTEL_TRACES_EXPORTER=otlp
+      - OTEL_METRICS_EXPORTER=none
+      - OTEL_LOGS_EXPORTER=otlp
+      - OTEL_PYTHON_LOGGING_AUTO_INSTRUMENTATION_ENABLED=true
