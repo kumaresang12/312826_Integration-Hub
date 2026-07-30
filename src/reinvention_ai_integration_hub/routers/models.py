@@ -8,7 +8,7 @@ Priority:
 import logging
 
 import httpx
-from auth import TokenClaims, get_token_claims
+from reinvention_ai_auth_shim import TokenClaims, get_token_claims
 from fastapi import APIRouter, Depends, Header, HTTPException
 from repositories.tenant_config_repository import TenantConfigRepository
 

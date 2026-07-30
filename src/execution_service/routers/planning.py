@@ -16,7 +16,7 @@ Routes:
 import logging
 from typing import Any
 
-from auth import TokenClaims, get_token_claims
+from reinvention_ai_auth_shim import TokenClaims, get_token_claims
 from fastapi import APIRouter, Depends, Header, HTTPException
 
 from execution_service.routers.execute import _get_execution_client

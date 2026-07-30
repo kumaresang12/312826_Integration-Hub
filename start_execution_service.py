@@ -64,7 +64,7 @@ def check_temporal() -> None:
 # ---------------------------------------------------------------------------
 import logging
 
-from auth import AuthShimMiddleware
+from reinvention_ai_auth_shim import AuthShimMiddleware
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 

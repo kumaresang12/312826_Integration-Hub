@@ -6,7 +6,7 @@ import time
 from collections import OrderedDict
 from collections.abc import AsyncIterator
 
-from auth import TokenClaims, get_token_claims
+from reinvention_ai_auth_shim import TokenClaims, get_token_claims
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response
 from fastapi.responses import StreamingResponse
 from models.chat_completion import ChatCompletionRequest, ChatCompletionResponse

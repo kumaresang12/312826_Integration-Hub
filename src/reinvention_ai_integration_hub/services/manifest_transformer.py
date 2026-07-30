@@ -15,7 +15,7 @@ from urllib.parse import urlparse
 
 import httpx
 
-from auth.keycloak import TOKEN_EXCHANGE_AUDIENCES, exchange_token
+from reinvention_ai_auth_shim.keycloak import TOKEN_EXCHANGE_AUDIENCES, exchange_token
 from models.agent_registry import AgentRegistryCreate
 
 logger = logging.getLogger(__name__)

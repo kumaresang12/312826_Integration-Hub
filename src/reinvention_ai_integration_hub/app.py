@@ -25,7 +25,7 @@ if str(parent_src_path) not in sys.path:
 import logging
 import os
 
-from auth import AuthShimMiddleware
+from reinvention_ai_auth_shim import AuthShimMiddleware
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse

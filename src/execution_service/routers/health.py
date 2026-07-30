@@ -2,7 +2,7 @@
 
 from fastapi import APIRouter, Depends
 
-from auth import TokenClaims, get_token_claims
+from reinvention_ai_auth_shim import TokenClaims, get_token_claims
 
 router = APIRouter(tags=["health"])
 

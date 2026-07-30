@@ -2253,7 +2253,7 @@ class ContextBuilderService:
         OBO exchange (Keycloak enabled) and ``EM_STATIC_TOKEN`` fallback
         (Keycloak disabled / local testing).
         """
-        from auth.keycloak import resolve_em_token
+        from reinvention_ai_auth_shim.keycloak import resolve_em_token
 
         audiences = {s.enterprise_memory.auth_audience for s in sources}
         if len(audiences) != 1:

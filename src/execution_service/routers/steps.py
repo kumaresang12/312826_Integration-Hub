@@ -4,7 +4,7 @@ Step result router — GET/PUT /v1/journeys/{journey_id}/steps/{step_id}
 
 import logging
 
-from auth import TokenClaims, get_token_claims
+from reinvention_ai_auth_shim import TokenClaims, get_token_claims
 from fastapi import APIRouter, Depends, Header, HTTPException
 
 from execution_service.models.requests import UpdateStepOutputRequest
