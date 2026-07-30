@@ -78,3 +78,33 @@ def record_journey_execution_failed(
             span.set_attribute("journey.total_steps", int(total_steps))
         if latency_ms is not None:
             span.set_attribute("journey.latency_ms", int(latency_ms))
+
+
+def record_token_usage(
+    *,
+    purpose: str,
+    model: str,
+    prompt_tokens: int,
+    completion_tokens: int,
+    total_tokens: int,
+    cost_usd: float | str,
+    latency_ms: int,
+    tenant_id: str = "",
+    user_id: str = "",
+) -> None:
+    """Emit a llm.token_usage span for one LLM call.
+
+    purpose values: answer_generation, chunk_reranking, ingestion_embedding,
+      arc_query_optimization, arc_entity_selection, method_one_sa_selection,
+      step_execution, planning, ask_mode (IH-specific purposes)
+    """
+    with tracer.start_as_current_span("llm.token_usage") as span:
+        span.set_attribute("token.purpose", str(purpose))
+        span.set_attribute("token.model", str(model))
+        span.set_attribute("token.prompt_tokens", int(prompt_tokens))
+        span.set_attribute("token.completion_tokens", int(completion_tokens))
+        span.set_attribute("token.total_tokens", int(total_tokens))
+        span.set_attribute("token.cost_usd", float(cost_usd) if cost_usd else 0.0)
+        span.set_attribute("token.latency_ms", int(latency_ms))
+        span.set_attribute("token.tenant_id", str(tenant_id))
+        span.set_attribute("token.user_id", str(user_id))
