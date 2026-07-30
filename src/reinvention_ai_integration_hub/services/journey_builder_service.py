@@ -6109,17 +6109,82 @@ class JourneyBuilderService:
                         and _prefetched_indicative_ctx.get("journey_subtype") == "forward_eng"
                     )
                     _is_fwd_eng = _skip_retrieval_forward_eng or _from_indicative_ctx
+
+                    # Fallback: when indicative_ctx is absent (e.g. cache-hit journey
+                    # created via create_cached_hit_workflow_id, which attaches the
+                    # cached plan but never calls set_indicative_context), re-classify
+                    # the journey subtype from the current conversation so fwd_eng agent
+                    # filtering is not silently downgraded to all-agent matching.
+                    # Only runs when _prefetched_indicative_ctx is None to avoid adding
+                    # latency on normal (non-cache-hit) journeys.
+                    if not _is_fwd_eng and _prefetched_indicative_ctx is None and _is_journey_builder_flow:
+                        try:
+                            _fallback_subtype = await self._intent_detector.classify_journey_subtype(
+                                request.messages, tenant_config
+                            )
+                            _is_fwd_eng = _fallback_subtype == "forward_eng"
+                            logger.info(
+                                "[AGENT_MATCHING] Fallback subtype classification "
+                                "(indicative_ctx missing — cache-hit journey): %s → is_fwd_eng=%s",
+                                _fallback_subtype,
+                                _is_fwd_eng,
+                            )
+                        except Exception as _cls_exc:
+                            logger.warning(
+                                "[AGENT_MATCHING] Fallback subtype classification failed: %s",
+                                _cls_exc,
+                            )
+
+                    # Detect Figma URL in conversation content to select the
+                    # 6-agent (with Figma) vs 5-agent (without Figma) set.
+                    # Search BOTH user input messages and LLM response content.
+                    import re as _re_fwd
+                    _figma_pattern = r"figma\.com"
+                    
+                    # Search LLM response
+                    _has_figma_in_response = bool(
+                        _re_fwd.search(_figma_pattern, _full_content or "", _re_fwd.IGNORECASE)
+                    )
+                    
+                    # Search user input messages (current turn + conversation history)
+                    _has_figma_in_input = False
+                    try:
+                        for msg in (request.messages or []):
+                            if msg.role == "user":
+                                msg_content = msg.text_content or msg.content or ""
+                                if _re_fwd.search(_figma_pattern, msg_content, _re_fwd.IGNORECASE):
+                                    _has_figma_in_input = True
+                                    logger.debug(
+                                        "[AGENT_MATCHING] Figma URL detected in user message: %s",
+                                        msg_content[:200]
+                                    )
+                                    break
+                    except Exception as e:
+                        logger.warning(
+                            "[AGENT_MATCHING] Error searching user messages for Figma URL: %s", e
+                        )
+                    
+                    _has_figma_url = (
+                        (_has_figma_in_response or _has_figma_in_input)
+                        if _is_fwd_eng else False
+                    )
+
                     logger.info(
-                        "[AGENT_MATCHING] is_forward_eng=%s — "
+                        "[AGENT_MATCHING] is_forward_eng=%s, has_figma_url=%s "
+                        "(in_response=%s, in_input=%s) — "
                         "current_turn_classification=%s, from_indicative_ctx=%s "
                         "(persisted_journey_subtype=%s)",
                         _is_fwd_eng,
+                        _has_figma_url,
+                        _has_figma_in_response,
+                        _has_figma_in_input,
                         _skip_retrieval_forward_eng,
                         _from_indicative_ctx,
                         (_prefetched_indicative_ctx or {}).get("journey_subtype"),
                     )
                     _matching_flags = {
                         "is_forward_eng": _is_fwd_eng,
+                        "has_figma_url": _has_figma_url,
                     }
                     return await self._plan_parser.run_agent_matching_and_embed(
                         plan_steps=plan_steps,
