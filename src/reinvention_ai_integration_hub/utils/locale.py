@@ -177,21 +177,120 @@ def build_locale_instruction(locale: str | None) -> str:
     must stay unchanged (English), per the i18n design. Also asks (best-effort)
     that extended-thinking/reasoning content follow the same language, since
     models tend to default internal reasoning to English otherwise.
+
+    The instruction is intentionally forceful so it overrides the implicit
+    few-shot language signal from prior conversation turns.  This is critical
+    for mid-journey language changes: the user may have started in one language
+    and switched to another, so the model must be told explicitly to break the
+    established conversation language pattern and switch immediately.
     """
     resolved = resolve_locale(body_locale=locale)
     if is_english(resolved):
         return ""
     name = _LOCALE_DISPLAY_NAMES.get(resolved, resolved)
     return (
-        f"Write all user-facing text in the user's language: {name} "
-        f"(locale: {resolved}). Do NOT translate technical content: keep JSON, "
-        "EXECUTION_PAYLOAD, field names, tool names, IDs, and code identifiers "
-        "exactly as-is in English. Respond ONLY in the user's language — do not "
-        "add an English translation, restatement, or clarification of your "
-        "response in English or any other language. If you produce extended "
-        "thinking/reasoning content, also write that reasoning in "
+        f"IMPORTANT — LANGUAGE OVERRIDE: The user has set their preferred "
+        f"language to {name} (locale: {resolved}). You MUST respond entirely "
+        f"in {name} from this point forward, even if earlier messages in this "
+        f"conversation were in a different language. SWITCH IMMEDIATELY — do "
+        f"not continue in any prior language. Every word of your user-facing "
+        f"reply must be in {name}. "
+        f"Do NOT translate technical content: keep JSON, EXECUTION_PAYLOAD, "
+        f"field names, tool names, IDs, and code identifiers exactly as-is in "
+        f"English. Respond ONLY in {name} — do not add an English translation, "
+        f"restatement, or clarification alongside your reply. If you produce "
+        f"extended thinking/reasoning content, also write that reasoning in "
         f"{name} where possible."
     )
+
+
+def build_locale_switch_reminder(locale: str | None) -> str:
+    """Return a strong recency-biased reminder for mid-conversation language switches.
+
+    This is injected near the END of the message list (just before the last
+    user message) so the LLM sees it in its recency window.  It overcomes the
+    few-shot language pattern established by prior assistant messages in a
+    different language.
+
+    Returns an empty string for English.
+    """
+    resolved = resolve_locale(body_locale=locale)
+    if is_english(resolved):
+        return ""
+    name = _LOCALE_DISPLAY_NAMES.get(resolved, resolved)
+    return (
+        f"[LANGUAGE SWITCH IN EFFECT] The user has just changed their preferred "
+        f"language to {name}. The previous messages in this conversation may be "
+        f"in a different language — that is expected. You MUST now respond ONLY "
+        f"in {name}. Use the meaning and context from the entire conversation "
+        f"history, but produce ALL new user-facing text exclusively in {name}. "
+        f"Do NOT continue in the previous conversation language. "
+        f"Technical content (JSON, EXECUTION_PAYLOAD, field names, tool names, "
+        f"IDs, code) stays in English as always."
+    )
+
+
+# Short synthetic assistant messages used as a "language bridge" to break
+# few-shot language inertia when the user switches language mid-conversation.
+# Keyed by canonical locale code. English is excluded (no bridge needed).
+_LOCALE_BRIDGE_TEXTS: dict[str, str] = {
+    "de": "Verstanden. Ich antworte ab jetzt auf Deutsch.",
+    "fr": "Compris. Je répondrai désormais en français.",
+    "it": "Capito. Continuerò a rispondere in italiano.",
+    "pt": "Entendido. Responderei em português a partir de agora.",
+    "cs": "Rozumím. Od teď budu odpovídat česky.",
+    "hu": "Megértettem. Mostantól magyarul válaszolok.",
+    "zh": "明白了。我现在开始用中文回复。",
+    "ja": "了解しました。これからは日本語で回答します。",
+}
+
+
+def build_locale_bridge_message(locale: str | None) -> str:
+    """Return a short assistant-role sentence in the target language.
+
+    When injected as a synthetic assistant message just before the user's last
+    message, this "bridge" breaks the few-shot language inertia from prior
+    assistant messages in a different language.  The LLM sees the most recent
+    assistant turn in the target language and naturally continues in it.
+
+    Returns an empty string for English or unsupported locales.
+    """
+    resolved = resolve_locale(body_locale=locale)
+    if is_english(resolved):
+        return ""
+    return _LOCALE_BRIDGE_TEXTS.get(resolved, "")
+
+
+def detect_previous_locale_from_marker(messages: list) -> str | None:
+    """Detect the locale from a stale LANGUAGE OVERRIDE marker in system messages.
+
+    Scans system messages for the old locale directive and extracts the locale
+    code.  Returns None if no previous directive is found (conversation started
+    fresh or was always in English).
+    """
+    import re
+
+    _LOCALE_MARKER = "IMPORTANT — LANGUAGE OVERRIDE:"
+    _LOCALE_RE = re.compile(r"\(locale:\s*([a-z]{2}(?:-[A-Z]{2})?)\)")
+
+    for msg in messages:
+        role = getattr(msg, "role", None) or (msg.get("role") if isinstance(msg, dict) else None)
+        if role != "system":
+            continue
+        content = getattr(msg, "content", None) or (msg.get("content") if isinstance(msg, dict) else None)
+        text_segments: list[str] = []
+        if isinstance(content, str):
+            text_segments = [content]
+        elif isinstance(content, list):
+            text_segments = [
+                block.get("text", "") for block in content if isinstance(block, dict)
+            ]
+        for text in text_segments:
+            if _LOCALE_MARKER in text:
+                match = _LOCALE_RE.search(text)
+                if match:
+                    return match.group(1)
+    return None
 
 
 # ---------------------------------------------------------------------------

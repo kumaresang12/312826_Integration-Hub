@@ -38,7 +38,7 @@ from helpers.stream_response_builder import StreamResponseBuilder, summarize_thi
 from utils.control_team_event_emitter import (
     emit_control_team_event,
 )
-from utils.locale import build_locale_instruction, resolve_locale, t
+from utils.locale import build_locale_bridge_message, build_locale_instruction, build_locale_switch_reminder, detect_previous_locale_from_marker, is_english, resolve_locale, t
 from models.chat_completion import (
     AgenticState,
     ChatCompletionRequest,
@@ -709,21 +709,130 @@ class JourneyBuilderService:
 
     @staticmethod
     def _apply_locale_instruction(request: ChatCompletionRequest) -> None:
-        """Append a language directive to the system prompt for non-English locales.
+        """Replace any existing language directive on the system prompt with the current locale.
 
         Instructs the model to write user-facing prose in the requested language
         while keeping JSON payloads, field names, tool names and IDs in English.
         No-op for English so existing behaviour is unchanged.
+
+        Mid-journey language changes are handled correctly by:
+          1. Detecting the previous locale from stale system-message directives
+             BEFORE stripping them, so we know if a switch occurred.
+          2. Stripping any previous locale instruction from ALL system messages
+             (handles the case where the client echoes back old system messages
+             that already contain a stale language directive).
+          3. Appending the new directive to the first system message, handling
+             both plain-string content and structured content blocks produced
+             by Anthropic prompt-caching (list of dicts).
+          4. When a language switch is detected (new locale != old locale),
+             injecting a recency-biased system reminder NEAR THE END of the
+             message list so it appears in the LLM's recency window and
+             overrides the few-shot language pattern from prior assistant
+             messages.  The full conversation history is preserved so no
+             context/data is lost.
         """
+        _LOCALE_MARKER = "IMPORTANT — LANGUAGE OVERRIDE:"
+
+        # ── Step 0: detect previous locale from stale directive (before stripping) ──
+        _previous_locale = detect_previous_locale_from_marker(request.messages)
+
+        # ── Step 1: strip stale locale instructions from every system message ──
+        # The client usually echoes back the full message history, which may
+        # include a system message from a previous turn carrying the old
+        # language directive.  Remove it so the fresh directive wins.
+        for msg in request.messages:
+            if msg.role != "system":
+                continue
+            if isinstance(msg.content, str):
+                if _LOCALE_MARKER in msg.content:
+                    # Split on the double-newline that precedes the marker
+                    parts = msg.content.split(f"\n\n{_LOCALE_MARKER}", 1)
+                    msg.content = parts[0].rstrip()
+            elif isinstance(msg.content, list):
+                cleaned: list = []
+                for block in msg.content:
+                    if isinstance(block, dict) and _LOCALE_MARKER in block.get("text", ""):
+                        text = block["text"]
+                        parts = text.split(f"\n\n{_LOCALE_MARKER}", 1)
+                        block = {**block, "text": parts[0].rstrip()}
+                    cleaned.append(block)
+                msg.content = cleaned
+
+        # ── Step 2: resolve the new instruction (empty string for English) ──
         locale = resolve_locale(getattr(request, "locale", None))
         instruction = build_locale_instruction(locale)
         if not instruction:
             return
+
+        # ── Step 3: append the new directive to the first system message ──
         for msg in request.messages:
-            if msg.role == "system" and isinstance(msg.content, str):
-                msg.content = f"{msg.content}\n\n{instruction}"
-                return
-        request.messages.insert(0, ChatMessage(role="system", content=instruction))
+            if msg.role == "system":
+                if isinstance(msg.content, str):
+                    msg.content = f"{msg.content}\n\n{instruction}"
+                    break
+                elif isinstance(msg.content, list):
+                    # Structured content blocks (Anthropic prompt-caching path).
+                    # Append the locale directive as a plain trailing text block
+                    # so the LLM always sees it last and honours it over any
+                    # stale directive that may have survived in earlier blocks.
+                    msg.content = list(msg.content) + [{"type": "text", "text": instruction}]
+                    break
+        else:
+            # No system message exists yet — create one
+            request.messages.insert(0, ChatMessage(role="system", content=instruction))
+
+        # ── Step 4: recency-biased locale switch reminder ──────────────────
+        # When the user has switched languages mid-conversation (detected by
+        # comparing the old directive locale vs. the new requested locale),
+        # inject a system message near the END of the message list.  This
+        # combats the strong few-shot language signal from prior assistant
+        # messages without removing any conversation data.
+        # Also inject when no previous locale was found but the conversation
+        # history contains assistant messages in a different language (first
+        # non-English turn after an English start, or new locale on a
+        # conversation that already has history).
+        _locale_switched = (
+            _previous_locale is not None and _previous_locale != locale
+        )
+        # Also treat as a switch when there's no prior marker but the
+        # conversation has enough assistant messages to form a strong
+        # few-shot signal in another language.
+        _has_assistant_history = sum(
+            1 for m in request.messages if m.role == "assistant"
+        ) >= 2
+        if not _locale_switched and _has_assistant_history and _previous_locale is None:
+            # No prior marker means the conversation was in English (default)
+            # or the system never injected one — treat as a potential switch
+            # if the new locale is non-English.
+            _locale_switched = not is_english(locale)
+
+        if _locale_switched:
+            _switch_reminder = build_locale_switch_reminder(locale)
+            if _switch_reminder:
+                # Find the position just before the last user message to
+                # place the reminder in the LLM's recency window.
+                _insert_pos = len(request.messages)
+                for i in range(len(request.messages) - 1, -1, -1):
+                    if request.messages[i].role == "user":
+                        _insert_pos = i
+                        break
+                request.messages.insert(
+                    _insert_pos,
+                    ChatMessage(role="system", content=_switch_reminder),
+                )
+                # ── Language bridge: synthetic assistant message ──────────
+                # Inject a short assistant message in the TARGET language
+                # right after the system reminder (and before the user msg).
+                # This breaks the few-shot language inertia from prior
+                # assistant messages in the old language.  The LLM sees this
+                # as the most recent assistant turn and naturally continues
+                # in the same language.
+                _bridge_text = build_locale_bridge_message(locale)
+                if _bridge_text:
+                    request.messages.insert(
+                        _insert_pos + 1,
+                        ChatMessage(role="assistant", content=_bridge_text),
+                    )
 
     @staticmethod
     def _locale_prompt_suffix(request: ChatCompletionRequest) -> str:
