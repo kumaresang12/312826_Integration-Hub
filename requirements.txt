@@ -3,7 +3,7 @@
 # FastAPI Framework
 fastapi>=0.115.0
 uvicorn[standard]>=0.32.0
-python-multipart>=0.0.6
+python-multipart>=0.0.30
 
 # Database
 sqlalchemy>=2.0.25
@@ -21,7 +21,7 @@ redisvl>=0.7.0
 minio>=7.2.0
 
 # Keycloak JWT authentication
-PyJWT[cryptography]>=2.8.0
+PyJWT[cryptography]>=2.13.0
 
 # A2A Protocol SDK (Agent-to-Agent communication)
 a2a-sdk[http-server]>=0.3.23
