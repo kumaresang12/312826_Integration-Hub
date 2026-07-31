@@ -6117,7 +6117,16 @@ class JourneyBuilderService:
                     # filtering is not silently downgraded to all-agent matching.
                     # Only runs when _prefetched_indicative_ctx is None to avoid adding
                     # latency on normal (non-cache-hit) journeys.
-                    if not _is_fwd_eng and _prefetched_indicative_ctx is None and _is_journey_builder_flow:
+                    # _journey_subtype is None only on refined/context-gathering turns
+                    # (the classification gate is restricted to INDICATIVE_JOURNEY phase).
+                    # This prevents a redundant LLM call on Turn 1 non-fwd-eng journeys
+                    # where _journey_subtype was already classified earlier in the same turn.
+                    if (
+                        not _is_fwd_eng
+                        and _prefetched_indicative_ctx is None
+                        and _is_journey_builder_flow
+                        and _journey_subtype is None
+                    ):
                         try:
                             _fallback_subtype = await self._intent_detector.classify_journey_subtype(
                                 request.messages, tenant_config
