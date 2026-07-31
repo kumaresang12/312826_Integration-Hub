@@ -41,6 +41,7 @@ def test_check_decision_calls_decision_api_and_allows(monkeypatch):
         token_str="sample-token",
         endpoint="/v1/chat/completions",
         method="POST",
+        mode="ask",
         trace_id="trace-1",
         request_id="req-1",
     )
@@ -51,6 +52,7 @@ def test_check_decision_calls_decision_api_and_allows(monkeypatch):
         "uri": "/v1/chat/completions",
         "verb": "POST",
     }
+    assert called["json"]["data"]["agentMode"] == "ask"
     assert called["headers"]["Authorization"] == "Bearer sample-token"
     assert called["headers"]["x-trace-id"] == "trace-1"
     assert called["headers"]["x-request-id"] == "req-1"

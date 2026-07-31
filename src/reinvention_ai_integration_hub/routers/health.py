@@ -3,7 +3,7 @@
 import os
 from datetime import datetime
 
-from auth import TokenClaims, get_token_claims
+from Common_Utility.reinvention_ai_auth_shim import TokenClaims, get_token_claims
 from fastapi import APIRouter, Depends
 
 router = APIRouter()
