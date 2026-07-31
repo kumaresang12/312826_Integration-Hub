@@ -23,8 +23,8 @@ data:
   # TODO - Market Research UMP - Demo (Not product due to scripted flow)
   SKILL_SET: "nond"
   STEP_WISE_AGENT_MATCHING: "false"
-  POSTGRES_DB: "integrationhub"
-  DB_NAME: "integrationhub"
+  POSTGRES_DB: "${POSTGRES_DB}"
+  DB_NAME: "${POSTGRES_DB}"
 
   # Model Configuration
   CHAT_MODEL: "bedrock-claude-sonnet-4-5"
