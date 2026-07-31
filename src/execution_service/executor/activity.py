@@ -126,6 +126,12 @@ from models.tenant_config import TenantConfig
 
 logger = logging.getLogger(__name__)
 
+try:
+    from utils.ih_otel import record_token_usage as _record_token_usage
+    _OTEL_AVAILABLE = True
+except ImportError:
+    _OTEL_AVAILABLE = False
+
 
 def _serialize_mcp_raw_output(result: Any) -> str:
     """Return MCP tool output as raw JSON/text without markdown formatting."""
@@ -1036,6 +1042,21 @@ class ExecuteStepActivity(Activity):
                         response = await connector.chat_completion(request)
                         output = self._extract_output(response)
                         model_used = request.model
+                        if _OTEL_AVAILABLE and response.usage:
+                            try:
+                                _record_token_usage(
+                                    purpose="step_execution",
+                                    model=request.model,
+                                    prompt_tokens=response.usage.prompt_tokens,
+                                    completion_tokens=response.usage.completion_tokens,
+                                    total_tokens=response.usage.total_tokens,
+                                    cost_usd=float(response.response_cost or 0.0),
+                                    latency_ms=int((time.time() - start_time) * 1000),
+                                    tenant_id=context.tenant_id,
+                                    user_id="",
+                                )
+                            except Exception:
+                                logger.debug("OTel token usage span failed", exc_info=True)
 
             # ── Tier 3: LLM fallback (no tool, no agent API) ─────────────
             else:
@@ -1058,6 +1079,21 @@ class ExecuteStepActivity(Activity):
 
                 output = self._extract_output(response)
                 model_used = request.model
+                if _OTEL_AVAILABLE and response.usage:
+                    try:
+                        _record_token_usage(
+                            purpose="step_execution",
+                            model=request.model,
+                            prompt_tokens=response.usage.prompt_tokens,
+                            completion_tokens=response.usage.completion_tokens,
+                            total_tokens=response.usage.total_tokens,
+                            cost_usd=float(response.response_cost or 0.0),
+                            latency_ms=int((time.time() - start_time) * 1000),
+                            tenant_id=context.tenant_id,
+                            user_id="",
+                        )
+                    except Exception:
+                        logger.debug("OTel token usage span failed", exc_info=True)
 
             duration_ms = int((time.time() - start_time) * 1000)
 

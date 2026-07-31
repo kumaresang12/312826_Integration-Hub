@@ -1069,6 +1069,9 @@ class MCPConnector:
         url = f"{self.proxy_url}/chat/completions"
         headers = self._get_headers()
         payload = self._build_payload(request, stream=True)
+        # Ask LiteLLM to append a usage chunk at the end of the stream so
+        # stream_response_builder can capture token counts for OTel.
+        payload.setdefault("stream_options", {})["include_usage"] = True
 
         # Log payload details for debugging
         payload_summary = {
@@ -1111,6 +1114,19 @@ class MCPConnector:
                     data_content = decoded_line[6:]
                     if data_content.strip() != "[DONE]":
                         yield f"data: {data_content}\n\n"
+
+        # Inject cost from response header before [DONE].  LiteLLM proxy sets
+        # x-litellm-response-cost for all models including router models like
+        # 'auto' that have no direct pricing entry in streaming chunk data.
+        _cost_header = (
+            response.headers.get("x-litellm-response-cost")
+            or response.headers.get("X-LiteLLM-Response-Cost")
+        )
+        if _cost_header:
+            try:
+                yield f'data: {{"__litellm_cost": {float(_cost_header)}}}\n\n'
+            except (TypeError, ValueError):
+                pass
 
         yield "data: [DONE]\n\n"
 

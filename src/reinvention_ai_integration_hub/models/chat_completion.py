@@ -345,12 +345,17 @@ class ChatCompletionUsage(BaseModel):
 class ChatCompletionResponse(BaseModel):
     """Chat completion response"""
 
+    model_config = {"populate_by_name": True, "extra": "ignore"}
+
     id: str = Field(..., description="Completion ID")
     object: str = Field(default="chat.completion", description="Object type")
     created: int = Field(..., description="Creation timestamp")
     model: str = Field(..., description="Model used")
     choices: list[ChatCompletionChoice] = Field(..., description="Completion choices")
     usage: ChatCompletionUsage | None = Field(None, description="Token usage")
+    # LiteLLM proxy injects total cost at the top level under "_response_cost".
+    # Mapped to a public field so activity.py can read it without private-attr syntax.
+    response_cost: float | None = Field(None, alias="_response_cost")
 
     # Agentic workflow metadata (RIAI-937)
     agentic_metadata: AgenticMetadata | None = Field(

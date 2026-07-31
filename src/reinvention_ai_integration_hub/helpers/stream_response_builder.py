@@ -19,7 +19,7 @@ from helpers.event_builder import EventBuilder, EventMapper
 from helpers.journey_context_tracker import JourneyContextTracker
 from helpers.metadata_builder import MetadataBuilder
 from utils.control_team_event_emitter import get_event_trace_id  # emit_control_team_event removed — using OTel spans instead
-from utils.ih_otel import record_stream_completed
+from utils.ih_otel import record_stream_completed, record_token_usage
 
 logger = logging.getLogger(__name__)
 
@@ -155,6 +155,12 @@ class StreamContext:
 
     # Resolved model name captured from first LLM response chunk
     resolved_model: str = ""
+
+    # Token usage + cost — populated from LiteLLM's final usage chunk / injected header
+    usage_prompt_tokens: int = 0
+    usage_completion_tokens: int = 0
+    usage_total_tokens: int = 0
+    usage_cost_usd: float = 0.0
 
     # Extended thinking summarization (IH_EXTENDED_THINKING_DISPLAY)
     thinking_display_mode: str = "raw"
@@ -330,13 +336,29 @@ class StreamResponseBuilder:
             **self.context.custom_metadata,
         )
         # emit_control_team_event(event)  # Kafka event removed — OTel span emitted below
+        _latency_ms = int((time.time() - self.context.start_time) * 1000)
         record_stream_completed(
-            latency_ms=int((time.time() - self.context.start_time) * 1000),
+            latency_ms=_latency_ms,
             total_chunks=self.context.chunk_index,
             total_characters=len(self.context.total_content),
             task_name=task_type,
             model=self.context.model,
         )
+        if self.context.usage_total_tokens:
+            try:
+                record_token_usage(
+                    purpose="answer_generation",
+                    model=self.get_resolved_model() or self.context.model,
+                    prompt_tokens=self.context.usage_prompt_tokens,
+                    completion_tokens=self.context.usage_completion_tokens,
+                    total_tokens=self.context.usage_total_tokens,
+                    cost_usd=self.context.usage_cost_usd,
+                    latency_ms=_latency_ms,
+                    tenant_id=self.context.tenant_id,
+                    user_id="",
+                )
+            except Exception:
+                pass
         return self.format_sse_event(event)
 
     def build_journey_detected_event(self) -> str:
@@ -770,6 +792,23 @@ class StreamResponseBuilder:
         # Capture the actual model name from the first LLM response chunk
         if not self.context.resolved_model and data.get("model"):
             self.context.resolved_model = data["model"]
+
+        # Token usage — from LiteLLM's final usage chunk (stream_options.include_usage)
+        usage = data.get("usage")
+        if usage and isinstance(usage, dict):
+            self.context.usage_prompt_tokens = usage.get("prompt_tokens") or 0
+            self.context.usage_completion_tokens = usage.get("completion_tokens") or 0
+            self.context.usage_total_tokens = usage.get("total_tokens") or 0
+        # Cost — from the injected __litellm_cost synthetic event (captured from
+        # the x-litellm-response-cost header by mcp_connector before [DONE]).
+        # This works for all models including router models like 'auto'.
+        if self.context.usage_cost_usd == 0.0:
+            _chunk_cost = data.get("__litellm_cost") or data.get("_response_cost")
+            if _chunk_cost is not None:
+                try:
+                    self.context.usage_cost_usd = float(_chunk_cost)
+                except (TypeError, ValueError):
+                    pass
 
         block_chunk = self._extract_block_content_from_chunk(data)
 
