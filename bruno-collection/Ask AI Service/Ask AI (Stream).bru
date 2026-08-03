@@ -1,0 +1,79 @@
+meta {
+  name: Ask AI (Stream)
+  type: http
+  seq: 1
+}
+
+post {
+  url: {{BASE_URL}}/v1/ask-ai/stream
+  body: json
+  auth: bearer
+}
+
+headers {
+  tenant-id: {{tenant_id}}
+  accept: text/event-stream
+  content-type: application/json
+  Authorization: Bearer {{token}}
+  x-productCaller: bruno-api-client
+  x-transactionId: {{$guid}}
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+body:json {
+  {
+    "query": "provide me learning meterial for react js",
+    "collection_id": "{{collection_id}}",
+    "conversation_id": "{{conversation_id}}",
+    "metadata_id": null
+  }
+}
+
+settings {
+  encodeUrl: true
+  timeout: 0
+}
+
+docs {
+  ## Ask AI (Stream)
+  
+  Retrieves Enterprise Memory context for the user's question and streams an
+  LLM answer via Server-Sent Events (SSE).
+  
+  ### Endpoint
+  `POST /v1/ask-ai/stream`
+  
+  ### Headers
+  | Header            | Required | Description                                  |
+  | ----------------- | -------- | -------------------------------------------- |
+  | `tenant-id`       | Yes      | Tenant identifier.                           |
+  | `Authorization`   | Yes      | `Bearer <token>` — used for EM OBO exchange. |
+  | `x-transactionId` | No       | Correlation id for tracing.                  |
+  | `x-productCaller` | No       | Calling product/client identifier.           |
+  | `trace-id`        | No       | Trace id for tracing.                        |
+  
+  ### Request Body
+  | Field             | Required | Description                                   |
+  | ----------------- | -------- | --------------------------------------------- |
+  | `query`           | Yes      | The user's question.                          |
+  | `collection_id`   | Yes      | Enterprise Memory collection to search.       |
+  | `conversation_id` | Yes      | Conversation identifier.                      |
+  | `metadata_id`     | No       | Optional metadata identifier.                 |
+  
+  ### SSE Response
+  The response is a stream of `data:` frames:
+  
+  1. `journey_source` event — `eventSource` is `AskAI` when the answer is
+     grounded in Enterprise Memory chunks, or `LLMFallback` when EM returned no
+     usable context (`context_sufficient` flag included).
+  2. `askai_response` event — declares the response `format` (default `md`).
+  3. `content` events — streamed answer chunks.
+  4. `data: [DONE]` — terminal marker.
+  
+  ### Notes
+  - Standalone service default port is `8004` (`python start_askai_service.py`).
+  - When co-located in the main app, use the main app port (e.g. `8000`).
+}

@@ -710,5 +710,58 @@
       "chunk_limit": 20,
       "timeout": 60
     }
+  },
+  "ask_ai": {
+    "enabled": true,
+    "source_name": "AskAI",
+    "enterprise_memory": {
+      "base_url": "${ASKAI_EM_BASE_URL}",
+      "timeout": 120
+    },
+    "auth": {
+      "type": "em_bearer",
+      "inject_header": "authorization",
+      "inject_template": "Bearer {token}"
+    },
+    "request": {
+      "method": "POST",
+      "path": "/api/v1/search",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body": {
+        "collection_id": "{collection_id}",
+        "app_id": "{app_id}",
+        "query": "{query}",
+        "query_type": "GRAPH_COMPLETION",
+        "top_k": 10,
+        "session_id": "{session_id}"
+      }
+    },
+    "response": {
+      "results_path": "results",
+      "item": {
+        "text": {
+          "paths": [
+            "text",
+            "content",
+            "chunk"
+          ]
+        }
+      }
+    },
+    "query_router": {
+      "enabled": true,
+      "collections_path": "/api/v1/collections",
+      "collection_filter": {
+        "require_status": "active",
+        "require_cognify_status": "succeeded"
+      },
+      "llm": {
+        "model": "${ASKAI_ROUTER_MODEL}",
+        "max_tokens": 200,
+        "temperature": 0.0
+      }
+    }
   }
 }

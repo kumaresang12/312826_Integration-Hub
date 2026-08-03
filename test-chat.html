@@ -1700,6 +1700,37 @@
       color: #059669;
     }
 
+    .chat-mode-indicator.askai {
+      background: rgba(56, 189, 248, 0.15);
+      color: #38bdf8;
+      border: 1px solid rgba(56, 189, 248, 0.3);
+    }
+
+    [data-theme='light'] .chat-mode-indicator.askai {
+      background: rgba(14, 165, 233, 0.1);
+      color: #0284c7;
+    }
+
+    #askai-config-section {
+      display: none;
+      flex-direction: column;
+      gap: 0.5rem;
+      margin-top: 0.25rem;
+      background: var(--bg-tertiary);
+      border: 1px solid rgba(56, 189, 248, 0.25);
+      border-radius: 6px;
+      padding: 0.75rem;
+    }
+
+    #askai-config-section.visible {
+      display: flex;
+    }
+
+    #askai-config-section small {
+      color: var(--text-muted);
+      font-size: 0.72rem;
+    }
+
     .repo-context-section {
       background: var(--bg-tertiary);
       border: 1px solid var(--border);
@@ -2981,6 +3012,9 @@
               <button type="button" class="mode-btn" data-mode="reverse_eng" onclick="setChatMode('reverse_eng')">
                 🔄 Reverse Eng
               </button>
+              <button type="button" class="mode-btn" data-mode="askai" onclick="setChatMode('askai')">
+                🔍 Ask AI
+              </button>
             </div>
           </label>
 
@@ -3074,6 +3108,30 @@
               📝 Sent as: { summary, recent_messages, current_prompt } (max 2000 chars used internally)
             </small>
           </label>
+          <div id="askai-config-section">
+            <div
+              style="font-size:0.8rem;font-weight:600;color:var(--text-muted);margin-bottom:0.25rem;text-transform:uppercase;letter-spacing:0.05em;">
+              🔍 Ask AI Config</div>
+            <label>
+              Collection ID <span style="color:var(--text-muted);font-size:0.7rem;">(optional)</span>
+              <input type="text" id="askai-collection-id" placeholder="e.g. EM-DS-854962 (auto-resolved if empty)" />
+            </label>
+            <label>
+              App ID / Node <span style="color:var(--text-muted);font-size:0.7rem;">(optional)</span>
+              <input type="text" id="askai-app-id" placeholder="e.g. app:finance (auto-resolved if empty)" />
+            </label>
+            <label>
+              Conversation ID <span style="color:var(--error);font-size:0.7rem;">*required</span>
+              <input type="text" id="askai-conversation-id" placeholder="e.g. conv-ask-ai-001" />
+            </label>
+            <label>
+              Metadata ID <span style="color:var(--text-muted);font-size:0.7rem;">(optional)</span>
+              <input type="text" id="askai-metadata-id" placeholder="optional" />
+            </label>
+            <small>Ask AI endpoint: <code style="font-size:0.7rem;">POST /v1/ask-ai/stream</code> — uses its own URL
+              derived from the API Endpoint base.</small>
+          </div>
+
           <div id="repo-context-section" class="repo-context-section">
             <div
               style="font-size: 0.8rem; font-weight: 600; color: var(--text-muted); margin-bottom: 0.5rem; text-transform: uppercase; letter-spacing: 0.05em;">
@@ -3224,8 +3282,8 @@
       });
 
       // Mode label helpers
-      const modeLabels = { agent: 'Agent Mode', ask: 'Ask Mode', ask_agent: 'Ask & Agent Mode', itsm: 'ITSM Mode', reverse_eng: 'Reverse Eng Mode' };
-      const modeBadgeLabels = { agent: 'Agent', ask: 'Ask', ask_agent: 'Ask & Agent', itsm: 'ITSM', reverse_eng: 'Reverse Eng' };
+      const modeLabels = { agent: 'Agent Mode', ask: 'Ask Mode', ask_agent: 'Ask & Agent Mode', itsm: 'ITSM Mode', reverse_eng: 'Reverse Eng Mode', askai: 'Ask AI Mode' };
+      const modeBadgeLabels = { agent: 'Agent', ask: 'Ask', ask_agent: 'Ask & Agent', itsm: 'ITSM', reverse_eng: 'Reverse Eng', askai: 'Ask AI' };
 
       // Update badge in welcome area
       const badge = document.getElementById('chat-mode-badge');
@@ -3238,6 +3296,17 @@
         modeText.textContent = modeLabels[mode] || mode;
       }
       log(`Chat mode switched to: ${mode}`, 'event');
+
+      // Show/hide the Ask AI config section
+      const askAiConfigSection = document.getElementById('askai-config-section');
+      if (askAiConfigSection) {
+        askAiConfigSection.classList.toggle('visible', mode === 'askai');
+        if (mode === 'askai') {
+          const configPanel = document.getElementById('config-panel');
+          if (configPanel) configPanel.classList.remove('collapsed');
+          requestAnimationFrame(() => askAiConfigSection.scrollIntoView({ behavior: 'smooth', block: 'nearest' }));
+        }
+      }
 
       // Show/hide the Repo Context section for reverse_eng mode
       const repoContextSection = document.getElementById('repo-context-section');
@@ -3337,6 +3406,148 @@
       const url = e.target.value.trim();
       updatePresignedUrlStatus(url.length > 0);
     });
+
+    // ── Ask AI Mode ──────────────────────────────────────────────────────────
+    // Sends a request to POST /v1/ask-ai/stream and streams the SSE response.
+    // Handles journey_source, askai_response, content, and [DONE] events.
+    async function sendAskAiMessage(message) {
+      const collectionId = document.getElementById('askai-collection-id').value.trim();
+      const appId = document.getElementById('askai-app-id').value.trim();
+      const conversationId = document.getElementById('askai-conversation-id').value.trim();
+      const metadataId = document.getElementById('askai-metadata-id').value.trim();
+      const tenantId = document.getElementById('tenant-id').value.trim();
+      const keycloakToken = document.getElementById('keycloak-token').value.trim();
+      const endpointVal = document.getElementById('endpoint').value.trim();
+
+      if (!conversationId) {
+        log('[ASK AI] Conversation ID is required', 'error');
+        addMessage('assistant', '⚠️ **Conversation ID** is required for Ask AI mode. Please fill it in the config panel.');
+        return;
+      }
+
+      // Derive base URL from the configured endpoint.
+      let baseUrl = '';
+      try {
+        const u = new URL(endpointVal);
+        baseUrl = `${u.protocol}//${u.host}`;
+      } catch (_) {
+        log('[ASK AI] Invalid endpoint URL', 'error');
+        return;
+      }
+      const askAiEndpoint = `${baseUrl}/v1/ask-ai/stream`;
+
+      addMessage('user', message);
+      messageInput.value = '';
+      messageInput.style.height = 'auto';
+
+      isStreaming = true;
+      sendBtn.disabled = true;
+      setStatus('streaming', 'Ask AI...');
+      addTypingIndicator();
+      clearThinkingPanel();
+
+      log(`[ASK AI] → ${askAiEndpoint}`, 'event');
+      log(`[ASK AI] collection=${collectionId || '(auto)'}, app=${appId || '(auto)'}, conversation=${conversationId}`, 'data');
+
+      const requestBody = {
+        query: message,
+        conversation_id: conversationId,
+      };
+      if (collectionId) requestBody.collection_id = collectionId;
+      if (appId) requestBody.app_id = appId;
+      if (metadataId) requestBody.metadata_id = metadataId;
+
+      try {
+        const response = await fetch(askAiEndpoint, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Accept: 'text/event-stream',
+            'tenant-id': tenantId,
+            Authorization: 'Bearer ' + keycloakToken,
+          },
+          body: JSON.stringify(requestBody),
+        });
+
+        log(`[ASK AI] Response status: ${response.status}`, 'event');
+        if (!response.ok) {
+          throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+        }
+
+        removeTypingIndicator();
+        currentAssistantMessage = addMessage('assistant', '');
+        if (currentAssistantMessage) currentAssistantMessage.classList.add('streaming');
+
+        const reader = response.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = '';
+        let fullContent = '';
+        currentStreamingContent = '';
+
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) { log('[ASK AI] Stream complete', 'event'); break; }
+
+          buffer += decoder.decode(value, { stream: true });
+          const lines = buffer.split('\n');
+          buffer = lines.pop() || '';
+
+          for (const line of lines) {
+            if (!line.startsWith('data: ')) continue;
+            const data = line.slice(6).trim();
+            if (data === '[DONE]') { log('[ASK AI] ✅ [DONE]', 'event'); continue; }
+
+            try {
+              const json = JSON.parse(data);
+              switch (json.type) {
+                case 'event':
+                  if (json.eventName === 'journey_source') {
+                    const src = json.eventSource || 'unknown';
+                    const sufficient = json.data?.context_sufficient;
+                    const chunks = json.data?.chunk_count ?? '?';
+                    log(`[ASK AI] source=${src} | context_sufficient=${sufficient} | chunks=${chunks}`, 'event');
+                  } else if (json.eventName === 'askai_response') {
+                    const fmt = json.data?.format || 'md';
+                    log(`[ASK AI] response format: ${fmt}`, 'data');
+                  } else {
+                    log(`[ASK AI] event: ${json.eventName}`, 'data');
+                  }
+                  break;
+                case 'content':
+                  if (json.content) {
+                    fullContent += json.content;
+                    currentStreamingContent = fullContent;
+                    updateAssistantContent(fullContent);
+                  }
+                  break;
+                case 'error':
+                  log(`[ASK AI] ❌ error: ${json.error}`, 'error');
+                  updateAssistantContent((fullContent || '') + `\n\n⚠️ ${json.error}`);
+                  break;
+                default:
+                  break;
+              }
+            } catch (_) { /* non-JSON line — skip */ }
+          }
+        }
+
+        // Finalise
+        if (currentAssistantMessage) currentAssistantMessage.classList.remove('streaming');
+        conversationHistory.push({ role: 'assistant', content: fullContent });
+        log(`[ASK AI] Answer (${fullContent.length} chars)`, 'event');
+
+      } catch (err) {
+        removeTypingIndicator();
+        log(`[ASK AI] ❌ ${err.message}`, 'error');
+        addMessage('assistant', `❌ Ask AI request failed: ${err.message}`);
+      } finally {
+        isStreaming = false;
+        sendBtn.disabled = false;
+        setStatus('idle', 'Ready');
+        currentAssistantMessage = null;
+        currentStreamingContent = '';
+      }
+    }
 
     async function loadAvailableModels() {
       const statusEl = document.getElementById('model-select-status');
@@ -7622,6 +7833,13 @@ ${toolOutput}
     async function sendMessage(silentMessage = null) {
       const message = silentMessage !== null ? silentMessage : messageInput.value.trim();
       if (!message) return;
+
+      // Ask AI mode: route to its own dedicated handler.
+      if (currentChatMode === 'askai' && silentMessage === null) {
+        await sendAskAiMessage(message);
+        return;
+      }
+
       // Generated by GitHub Copilot
       // Ask Mode bypasses isStreaming: the user must be able to ask questions and
       // request status updates even while a workflow execution stream is open.
