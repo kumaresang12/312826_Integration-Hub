@@ -42,7 +42,7 @@ _ENV_DEFAULTS: dict[str, str] = {
     "ASKAI_EM_BASE_URL": "https://dev01.riai-le.accenture.com/riai/enterprise-memory-cognee",
     "ASKAI_MODEL": os.getenv("CHAT_MODEL", "auto"),
     "ASKAI_ROUTER_MODEL": os.getenv("ASKAI_MODEL", os.getenv("CHAT_MODEL", "auto")),
-    "ASKAI_EMBEDDING_MODEL": "openai_text_embedding_ada_002",
+    "ASKAI_EMBEDDING_MODEL": "azure-openai-text-embedding-3-large",
 }
 
 

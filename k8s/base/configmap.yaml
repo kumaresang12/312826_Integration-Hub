@@ -144,3 +144,6 @@ data:
   MINIO_ENDPOINT: "${MINIO_ENDPOINT}"
   MINIO_BUCKET: verbose-results
   MINIO_PUBLIC_ENDPOINT: "${MINIO_EXTERNAL_ENDPOINT}"
+
+  #ask AI 
+  ASKAI_EM_BASE_URL: "${ENVIRONMENT_URL}/riai/enterprise-memory-cognee"

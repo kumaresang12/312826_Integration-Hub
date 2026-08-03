@@ -1,7 +1,7 @@
 """add ask_ai column to ih_context_builder_configs and seed data
 
-Revision ID: h3i4j5k6l7m8
-Revises: 0004
+Revision ID: 0006
+Revises: 0005
 Create Date: 2026-07-22
 
   * Adds ``ask_ai`` JSONB column to the existing
@@ -26,8 +26,8 @@ from alembic import op
 from sqlalchemy.dialects import postgresql
 
 # revision identifiers, used by Alembic.
-revision: str = "h3i4j5k6l7m8"
-down_revision: Union[str, tuple, None] = "0004"
+revision: str = "0006"
+down_revision: Union[str, tuple, None] = "0005"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
