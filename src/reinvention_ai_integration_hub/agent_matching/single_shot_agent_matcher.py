@@ -81,7 +81,37 @@ class SingleShotAgentMatcher:
     IDs are dropped with a warning. If no valid agents remain for a step, the
     tenant's configured fallback agent is resolved lazily and used as the
     primary match.
+
+    For forward-engineering journeys (``is_forward_eng=True`` in matching_flags)
+    the catalogue is restricted to only the relevant agents before the LLM call,
+    so the LLM can only assign from the correct set:
+
+    With Figma URL (6 agents):
+      figma-processor-018, specwriter-015, contract-architect-017,
+      codebuilder-009, engineer-006, deployer-010
+
+    Without Figma URL (5 agents):
+      specwriter-015, contract-architect-017, codebuilder-009,
+      engineer-006, deployer-010
     """
+
+    # Allowed agent sets for forward-engineering flows.
+    # Used to restrict the catalogue passed to the LLM.
+    _FWD_ENG_AGENTS_WITH_FIGMA: list[str] = [
+        "figma-processor-018",
+        "specwriter-015",
+        "contract-architect-017",
+        "codebuilder-009",
+        "engineer-006",
+        "deployer-010",
+    ]
+    _FWD_ENG_AGENTS_WITHOUT_FIGMA: list[str] = [
+        "specwriter-015",
+        "contract-architect-017",
+        "codebuilder-009",
+        "engineer-006",
+        "deployer-010",
+    ]
 
     def __init__(
         self,
@@ -827,20 +857,31 @@ class SingleShotAgentMatcher:
             )
 
         # ── Flag-based agent filtering ────────────────────────────────────
-        # Code Builder and Deployer are gated behind the ``is_forward_eng``
-        # flag. They must only participate in forward-engineering journeys.
-        # The filter is applied BEFORE building the catalogue so the LLM
-        # never sees these agents for non-forward-eng flows.
+        # For forward-eng: restrict catalogue to ONLY the allowed set so the
+        # LLM cannot assign any agent outside the forward-eng pipeline.
+        # For all other flows: exclude the gated agents entirely.
         _flags = matching_flags or {}
         _is_forward_eng = _flags.get("is_forward_eng", False)
+        _has_figma_url = _flags.get("has_figma_url", False)
 
-        # Agent IDs that require ``is_forward_eng`` to be True
-        _FORWARD_ENG_GATED_AGENTS = {"codebuilder", "deployer"}
+        # Agents that must never appear in non-forward-eng journeys
+        _FORWARD_ENG_GATED_AGENTS = {"codebuilder", "deployer", "figma-processor"}
 
         if _is_forward_eng:
+            _allowed_ids = set(
+                self._FWD_ENG_AGENTS_WITH_FIGMA
+                if _has_figma_url
+                else self._FWD_ENG_AGENTS_WITHOUT_FIGMA
+            )
+            _before_count = len(agents)
+            agents = [a for a in agents if a.agent_id in _allowed_ids]
             logger.info(
-                "[SingleShotMatcher] is_forward_eng=True — Code Builder and "
-                "Deployer agents are ELIGIBLE for matching"
+                "[SingleShotMatcher] is_forward_eng=True, has_figma_url=%s — "
+                "catalogue restricted to %d forward-eng agents %s (from %d total)",
+                _has_figma_url,
+                len(agents),
+                sorted(_allowed_ids),
+                _before_count,
             )
         else:
             _before_count = len(agents)
@@ -854,8 +895,8 @@ class SingleShotAgentMatcher:
             _filtered_count = _before_count - len(agents)
             if _filtered_count:
                 logger.info(
-                    "[SingleShotMatcher] is_forward_eng=False — Code Builder and "
-                    "Deployer agents are NOT ELIGIBLE; excluded %d agent(s) from catalogue",
+                    "[SingleShotMatcher] is_forward_eng=False — forward-eng gated "
+                    "agents excluded %d agent(s) from catalogue",
                     _filtered_count,
                 )
 

@@ -1009,14 +1009,14 @@ RULES FOR BOTH VARIANTS
 
 4. **STEP DATA FLOW (Variant A — with Figma):**
    - Step 1 (Figma Processor) → produces `matched_frames` list
-   - Step 2 (Specification) → consumes `product_requirements` + `matched_frames`, produces `build_id` + `result_url`
+  - Step 2 (Specification / specwriter-015) → consumes `product_requirements` + `matched_frames`, produces `build_id` + `result_url`
    - Step 3 (Contract Architect) → consumes `build_id`, produces `result_url` (openapi contracts + data models)
    - Step 4 (Code Builder) → consumes all upstream outputs, produces build artifacts
    - Step 5 (Quality Engineer) → consumes build artifacts, produces test results + quality metrics
    - Step 6 (Deployer) → consumes validated build artifacts, produces live deployment
 
 5. **STEP DATA FLOW (Variant B — without Figma):**
-   - Step 1 (Specification) → produces `build_id` + `result_url`
+  - Step 1 (Specification / specwriter-015) → produces `build_id` + `result_url`
    - Step 2 (Contract Architect) → consumes `build_id`, produces `result_url` (openapi contracts + data models)
    - Step 3 (Code Builder) → consumes all upstream outputs, produces build artifacts
    - Step 4 (Quality Engineer) → consumes build artifacts, produces test results + quality metrics
@@ -1026,11 +1026,18 @@ RULES FOR BOTH VARIANTS
    After context gathering, go directly to the refined plan (same steps with
    enriched descriptions) and then to the Review Gate.
 
-7. **DESCRIPTION ENRICHMENT ONLY:** During refinement, you may enrich step
+7. **HARD INPUT MAPPING FOR SPECIFICATION WRITER (specwriter-015):**
+  Always map the raw user prompt (original user requirement text) to
+  `product_requirements`. This mapping is mandatory in both Variant A and
+  Variant B, even when no files are provided. Never leave
+  `product_requirements` empty or omitted for the "Feature Specification
+  Generation" step.
+
+8. **DESCRIPTION ENRICHMENT ONLY:** During refinement, you may enrich step
    descriptions with user context (e.g., mention application domain, Figma
    URL reference). But step names, phases, and order are IMMUTABLE.
 
-8. **DOES NOT AFFECT OTHER FLOWS:** This deterministic flow is ONLY triggered
+9. **DOES NOT AFFECT OTHER FLOWS:** This deterministic flow is ONLY triggered
    by the detection keywords above. All other journey types (migration,
    proposal, market research, custom app builds without the keywords, etc.)
    continue to use the normal LLM-generated plan flow.

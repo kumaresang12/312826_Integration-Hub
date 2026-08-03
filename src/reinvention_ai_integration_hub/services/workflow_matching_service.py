@@ -90,14 +90,17 @@ class WorkflowMatchingService:
         """
         Get or create the single-shot matcher instance.
 
-        Uses model_name from parameter, env var AGENT_MATCHING_MODEL, or default.
+        Agent matching always uses AGENT_MATCHING_MODEL, independently of the
+        model selected for the workflow request in the UI.
         """
-        # Determine the model to use
-        effective_model = model_name or os.getenv("AGENT_MATCHING_MODEL")
+        effective_model = os.getenv("AGENT_MATCHING_MODEL")
+        if not effective_model:
+            raise ValueError("AGENT_MATCHING_MODEL environment variable is required")
 
         # Only create new matcher if none exists or model has changed
-        if self._single_shot_matcher is None or (
-            effective_model and self._single_shot_matcher.model_name != effective_model
+        if (
+            self._single_shot_matcher is None
+            or self._single_shot_matcher.model_name != effective_model
         ):
             self._single_shot_matcher = SingleShotAgentMatcher(
                 agent_registry_service=self._agent_registry_service,
@@ -109,12 +112,16 @@ class WorkflowMatchingService:
         """Get or create the hybrid (LLM + A2A) matcher instance."""
         from agent_matching.hybrid_agent_matcher import HybridAgentMatcher
 
-        if self._hybrid_matcher is None or (
-            model_name and self._hybrid_matcher.model_name != model_name
+        effective_model = os.getenv("AGENT_MATCHING_MODEL")
+        if not effective_model:
+            raise ValueError("AGENT_MATCHING_MODEL environment variable is required")
+        if (
+            self._hybrid_matcher is None
+            or self._hybrid_matcher.model_name != effective_model
         ):
             self._hybrid_matcher = HybridAgentMatcher(
                 agent_registry_service=self._agent_registry_service,
-                model_name=model_name or os.getenv("CHAT_MODEL", "gpt-5-mini"),
+                model_name=effective_model,
             )
         return self._hybrid_matcher
 
@@ -185,7 +192,6 @@ class WorkflowMatchingService:
             result: HybridAgentMatcherResult = await matcher.plan(
                 tenant_id=tenant_id,
                 steps=steps,
-                model_override=model_name,
                 matching_flags=matching_flags,
             )
         except HybridAgentMatcherError:
@@ -329,7 +335,6 @@ class WorkflowMatchingService:
         result: HybridAgentMatcherResult = await matcher.plan(
             tenant_id=tenant_id,
             steps=steps,
-            model_override=model_name,
         )
 
         return {
