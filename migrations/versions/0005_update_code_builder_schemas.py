@@ -89,6 +89,11 @@ OUTPUT_SCHEMA = {
         "display": True,
         "description": "GitHub branch name for this build",
     },
+    "github_enabled": {
+        "type": "boolean",
+        "display": True,
+        "description": "Whether GitHub integration was used",
+    },
 }
 
 PREVIOUS_INPUT_SCHEMA = {
