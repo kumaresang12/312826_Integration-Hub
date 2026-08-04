@@ -1,9 +1,0 @@
-# SkyHigh Backend Application
-
-
-
-
-
-
-
-

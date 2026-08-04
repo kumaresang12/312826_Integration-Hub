@@ -1,4 +1,0 @@
-confluent-kafka[avro]>=2.5.0
-avro-python3==1.10.2
-# Note: On Windows, use: pip install confluent-kafka[avro] --only-binary :all:
-# to avoid building from source (requires librdkafka)

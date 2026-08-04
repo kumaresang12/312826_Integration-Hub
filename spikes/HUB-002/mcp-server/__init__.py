@@ -1,1 +1,0 @@
-# Journey MCP Server
