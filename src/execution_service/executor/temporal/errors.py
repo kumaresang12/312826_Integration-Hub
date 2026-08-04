@@ -26,6 +26,8 @@ import re
 # after a backoff has a reasonable chance of succeeding.
 RETRYABLE_HTTP_CODES: frozenset[int] = frozenset(
     {
+        307,  # Temporary Redirect — often canonicalization / proxy rewrite
+        308,  # Permanent Redirect — canonicalization / proxy rewrite
         429,  # Too Many Requests — rate limiting
         500,  # Internal Server Error — transient backend fault
         502,  # Bad Gateway — upstream proxy issue

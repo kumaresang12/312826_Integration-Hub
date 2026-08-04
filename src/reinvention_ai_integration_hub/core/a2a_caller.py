@@ -54,6 +54,7 @@ Usage::
 import json
 import logging
 import uuid
+from urllib.parse import urlparse
 from typing import Any, Dict, List, Optional
 
 import httpx
@@ -290,9 +291,9 @@ async def call_a2a_jsonrpc(
     if headers:
         request_headers.update(headers)
 
-    # POST to the agent URL — do NOT append trailing slash as some
-    # agents (e.g. O2C tasks/send) return 307 when called with trailing /
-    url = agent_base_url.rstrip("/")
+    # Use the URL exactly as configured by runtime/registry so endpoint
+    # canonicalization (including trailing slash) remains agent-specific.
+    url = agent_base_url
 
     own_client = client is None
     if own_client:
@@ -304,6 +305,42 @@ async def call_a2a_jsonrpc(
         logger.info(f"[A2A-RPC] Body: {json.dumps(payload, default=str)}")
 
         resp = await client.post(url, json=payload, headers=request_headers)
+
+        # Preserve configured URL behavior for all agents, but handle a common
+        # trailing-slash canonicalization edge case with a single safe retry.
+        # Example: POST https://host/path/ -> 307 Location: http://host/path
+        # We avoid following insecure https->http redirects; instead we retry
+        # once against the same host/path with trailing slash stripped.
+        if resp.status_code in (301, 302, 307, 308):
+            redirect_location = (resp.headers.get("location") or "").strip()
+            normalized_url = url.rstrip("/")
+            redirect_scheme = urlparse(redirect_location).scheme.lower() if redirect_location else ""
+
+            if normalized_url and normalized_url != url:
+                if (
+                    url.lower().startswith("https://")
+                    and redirect_scheme == "http"
+                ):
+                    logger.warning(
+                        "[A2A-RPC] Redirect downgraded scheme https->http for %s; "
+                        "retrying once with stripped HTTPS URL %s instead of following the redirect target",
+                        url,
+                        normalized_url,
+                    )
+                else:
+                    logger.info(
+                        "[A2A-RPC] Redirect response %s for %s; retrying once with stripped URL %s",
+                        resp.status_code,
+                        url,
+                        normalized_url,
+                    )
+
+                resp = await client.post(
+                    normalized_url,
+                    json=payload,
+                    headers=request_headers,
+                )
+
         resp.raise_for_status()
 
         content_type = (resp.headers.get("content-type") or "").lower()
