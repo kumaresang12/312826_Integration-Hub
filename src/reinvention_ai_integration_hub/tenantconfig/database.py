@@ -179,6 +179,7 @@ class ContextBuilderConfigTable(Base):
     retrieval_triggers = Column(JSONB, nullable=True)  # Per-phase on/off map
     project_context = Column(JSONB, nullable=True)  # Project-level context block
     chat_context = Column(JSONB, nullable=True)  # Chat-level context block
+    ask_ai = Column(JSONB, nullable=True)  # Ask AI EM + LLM config blob
     created_at = Column(DateTime, default=func.now())
     updated_at = Column(DateTime, default=func.now(), onupdate=func.now())
 

@@ -46,6 +46,15 @@ from execution_service.app import (
     shutdown_execution_service,
 )
 
+# Ask AI Service — co-located mode: mount all Ask AI routes directly.
+# When moving to a separate container, remove these lines and run
+# start_askai_service.py independently.
+from askai_service.app import (
+    bootstrap_askai_service,
+    get_all_routers as get_askai_routers,
+    shutdown_askai_service,
+)
+
 # Configure logging — read LOG_LEVEL from environment, default to INFO
 log_level_str = os.getenv("LOG_LEVEL", "INFO").upper()
 log_level = getattr(logging, log_level_str, logging.INFO)
@@ -90,6 +99,10 @@ app.include_router(agents_router)
 # Include routers — Execution Service (co-located)
 for _exec_router in get_execution_routers():
     app.include_router(_exec_router)
+
+# Include routers — Ask AI Service (co-located)
+for _askai_router in get_askai_routers():
+    app.include_router(_askai_router)
 
 
 # ---------------------------------------------------------------------------
@@ -156,6 +169,9 @@ async def startup_event():
     # Bootstrap Execution Service (Temporal connection on ``execution`` namespace)
     await bootstrap_execution_service()
 
+    # Bootstrap Ask AI Service (warm config cache)
+    await bootstrap_askai_service()
+
     logger.info("Journey Builder API ready")
 
 
@@ -163,6 +179,7 @@ async def startup_event():
 async def shutdown_event():
     """Clean up resources on shutdown"""
     await shutdown_execution_service()
+    await shutdown_askai_service()
 
     # Close execution service HTTP client
     from services.execution_service_client import close_execution_service_client

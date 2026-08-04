@@ -1,0 +1,17 @@
+{
+    "askai_query_cache": {
+        "enabled": true,
+        "index_name": "askai_queryroute",
+        "key_prefix": "askai:queryroute",
+        "embedding_model": "${ASKAI_EMBEDDING_MODEL}",
+        "similarity_threshold": 0.92,
+        "ttl_seconds": 604800,
+        "min_query_len": 4,
+        "embedding_timeout_seconds": 10
+    },
+    "askai_collection_cache": {
+        "enabled": true,
+        "key_prefix": "askai:emcollection",
+        "ttl_seconds": 604800
+    }
+}
