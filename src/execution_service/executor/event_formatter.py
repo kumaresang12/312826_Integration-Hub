@@ -251,9 +251,13 @@ def format_step_event_as_sse(event: StepEvent, tenant_id: str) -> str:
             event_data["file_params"] = hitl_ctx.get("file_params", [])
         elif event_type == "tool_awaiting_conversational":
             event_data["prompt"] = hitl_ctx.get("prompt", "")
+            event_data["gate_id"] = hitl_ctx.get("gate_id")
         elif event_type == "tool_awaiting_approval":
             event_data["approval_mode"] = hitl_ctx.get("approval_mode", "pre")
             event_data["timeout_hours"] = hitl_ctx.get("timeout_hours", 24)
+            event_data["gate_id"] = hitl_ctx.get("gate_id")
+            event_data["plan_summary"] = hitl_ctx.get("plan_summary", "")
+            event_data["steps"] = hitl_ctx.get("steps", [])
         elif event_type == "tool_awaiting_failure_action":
             event_data["error"] = hitl_ctx.get("error", "")
             event_data["options"] = hitl_ctx.get("options", ["retry", "skip", "abort"])
@@ -393,6 +397,9 @@ def format_step_event_as_sse(event: StepEvent, tenant_id: str) -> str:
         "timestamp": ts,
         "message": event.message,
     }
+
+    if event.hitl_context:
+        event_data["hitl_context"] = event.hitl_context
 
     if event.step:
         event_data["step"] = {

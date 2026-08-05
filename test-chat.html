@@ -6398,7 +6398,12 @@
       const endpoint = document.getElementById('endpoint').value;
       const tenantId = document.getElementById('tenant-id').value;
       const keycloakToken = document.getElementById('keycloak-token').value;
-      const execUrl = endpoint.replace(/\/v1\/.+$/, '') + '/v1/execute/stream';
+      const baseUrl = endpoint.replace(/\/v1\/.+$/, '');
+      const execUrl = `${baseUrl}/v1/journeys/${encodeURIComponent(workflowId)}/execute/stream`;
+      const executeBody = {
+        phase_ids: (stepSelection?.phases || []).map(String),
+        step_ids: stepSelection?.step_ids || [],
+      };
 
       isStreaming = true;
       setStatus('streaming', 'Executing…');
@@ -6413,7 +6418,7 @@
             'tenant-id': tenantId,
             ...(keycloakToken ? { Authorization: `Bearer ${keycloakToken}` } : {}),
           },
-          body: JSON.stringify({ workflow_id: workflowId, step_selection: stepSelection || null }),
+          body: JSON.stringify(executeBody),
         });
 
         removeTypingIndicator();
@@ -6466,6 +6471,16 @@
             if (json.type === 'execution_error') {
               log(`❌ Execution error: ${json.error}`, 'error');
               fullContent += `\n\n❌ **Execution failed:** ${json.message || json.error}\n`;
+              updateAssistantContent(fullContent);
+              continue;
+            }
+
+            if (json.type === 'async_agent_callback') {
+              const callback = json.hitl_context || {};
+              const progress = callback.progress ?? 0;
+              const callbackMessage = callback.message || json.message || 'Async agent update';
+              log(`⏳ Medical Medicine Agent: ${progress}% — ${callbackMessage}`, 'event');
+              fullContent += `\n⏳ **Medical Medicine Agent: ${progress}%** — ${callbackMessage}\n`;
               updateAssistantContent(fullContent);
               continue;
             }
@@ -7338,7 +7353,9 @@
       if (evType === 'tool_awaiting_conversational') {
         const toolName = json.tool_name || 'Tool';
         const stepId = json.step?.step_id || 'unknown';
-        const uid = `${stepId.replace(/[^a-zA-Z0-9]/g, '_')}-${toolName.replace(/[^a-zA-Z0-9]/g, '_')}`;
+        const conversationScenario = json.scenario || 'conversational';
+        const gateId = json.gate_id || '';
+        const uid = `${stepId.replace(/[^a-zA-Z0-9]/g, '_')}-${toolName.replace(/[^a-zA-Z0-9]/g, '_')}-${gateId.replace(/[^a-zA-Z0-9]/g, '_')}`;
         const prompt = json.prompt || json.message || `${toolName} needs your input.`;
         log(`💬 HITL conversational: ${toolName}`, 'event');
         const card = document.createElement('div');
@@ -7357,11 +7374,11 @@
           const msg = card.querySelector(`#hitl-conv-input-${uid}`).value.trim();
           if (!msg) { alert('Please type a message.'); return; }
           card.style.opacity = '0.5'; card.style.pointerEvents = 'none';
-          await sendHITLToolResponse(null, { step_id: stepId, tool_name: toolName, scenario: 'conversational', user_message: msg });
+          await sendHITLToolResponse(null, { step_id: stepId, tool_name: toolName, scenario: conversationScenario, gate_id: gateId, user_message: msg });
         });
         card.querySelector(`#hitl-conv-skip-${uid}`).addEventListener('click', async () => {
           card.style.opacity = '0.5'; card.style.pointerEvents = 'none';
-          await sendHITLToolResponse(null, { step_id: stepId, tool_name: toolName, scenario: 'conversational', decision: 'skip' });
+          await sendHITLToolResponse(null, { step_id: stepId, tool_name: toolName, scenario: conversationScenario, gate_id: gateId, decision: 'skip' });
         });
         return;
       }
@@ -7370,14 +7387,20 @@
       if (evType === 'tool_awaiting_approval') {
         const toolName = json.tool_name || 'Tool';
         const stepId = json.step?.step_id || 'unknown';
-        const uid = `${stepId.replace(/[^a-zA-Z0-9]/g, '_')}-${toolName.replace(/[^a-zA-Z0-9]/g, '_')}`;
+        const approvalScenario = json.scenario || 'approval';
+        const gateId = json.gate_id || '';
+        const uid = `${stepId.replace(/[^a-zA-Z0-9]/g, '_')}-${toolName.replace(/[^a-zA-Z0-9]/g, '_')}-${gateId.replace(/[^a-zA-Z0-9]/g, '_')}`;
         log(`✅ HITL approval: ${toolName}`, 'event');
         const card = document.createElement('div');
         card.id = `hitl-approval-tool-${uid}`;
         card.style.cssText = 'background:#fff7ed;border:2px solid #ea580c;border-radius:12px;padding:1.25rem 1.5rem;margin:1rem 0;font-family:inherit;';
+        const approvalSteps = Array.isArray(json.steps) && json.steps.length
+          ? `<ul style="margin:0 0 1rem 1.25rem;color:#7c2d12;">${json.steps.map(step => `<li>${step}</li>`).join('')}</ul>`
+          : '';
         card.innerHTML = `
           <div style="font-weight:700;font-size:1rem;color:#7c2d12;margin-bottom:0.5rem;">🔐 ${toolName} — Approval Required</div>
-          <div style="font-size:0.9rem;color:#333;margin-bottom:1rem;">${json.message || 'This tool requires your approval before executing.'}</div>
+          <div style="font-size:0.9rem;color:#333;margin-bottom:0.75rem;">${json.plan_summary || json.message || 'This tool requires your approval before executing.'}</div>
+          ${approvalSteps}
           <textarea id="hitl-approval-comment-${uid}" placeholder="Optional comment…" style="width:100%;padding:0.6rem;border:1px solid #ea580c;border-radius:6px;font-family:inherit;font-size:0.9rem;resize:vertical;min-height:60px;margin-bottom:0.75rem;"></textarea>
           <div style="display:flex;gap:0.75rem;">
             <button id="hitl-approval-approve-${uid}" style="background:#16a34a;color:#fff;border:none;border-radius:8px;padding:0.55rem 1.25rem;font-size:0.9rem;cursor:pointer;font-weight:600;">✔ Approve</button>
@@ -7387,7 +7410,7 @@
         const _sendApproval = async (decision) => {
           const comment = card.querySelector(`#hitl-approval-comment-${uid}`).value.trim();
           card.style.opacity = '0.5'; card.style.pointerEvents = 'none';
-          await sendHITLToolResponse(null, { step_id: stepId, tool_name: toolName, scenario: 'approval', decision, comment });
+          await sendHITLToolResponse(null, { step_id: stepId, tool_name: toolName, scenario: approvalScenario, gate_id: gateId, decision, comment });
         };
         card.querySelector(`#hitl-approval-approve-${uid}`).addEventListener('click', () => _sendApproval('approved'));
         card.querySelector(`#hitl-approval-reject-${uid}`).addEventListener('click', () => _sendApproval('rejected'));

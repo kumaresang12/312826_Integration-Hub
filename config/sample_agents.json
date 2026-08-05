@@ -1392,7 +1392,7 @@
     "registered_at": "2026-03-23T10:00:00.000000+00:00",
     "last_executed_at": null,
     "is_active": true,
-    "enabled": true,
+    "enabled": false,
     "tenant_id": "ihtenant1"
   },
   {
@@ -2155,7 +2155,7 @@
     "registered_at": "2026-03-23T10:00:00.000000+00:00",
     "last_executed_at": null,
     "is_active": true,
-    "enabled": true,
+    "enabled": false,
     "tenant_id": "ihtenant1"
   },
   {
@@ -2426,7 +2426,7 @@
     "registered_at": "2026-03-23T10:00:00.000000+00:00",
     "last_executed_at": null,
     "is_active": true,
-    "enabled": true,
+    "enabled": false,
     "tenant_id": "ihtenant1"
   },
   {
@@ -5012,7 +5012,7 @@
     "registered_at": "2026-06-29T10:00:00.000000+00:00",
     "last_executed_at": null,
     "is_active": true,
-    "enabled": true,
+    "enabled": false,
     "tenant_id": "ihtenant1"
   },
   {
@@ -5221,7 +5221,7 @@
     "registered_at": "2026-07-01T10:00:00.000000+00:00",
     "last_executed_at": null,
     "is_active": true,
-    "enabled": true,
+    "enabled": false,
     "tenant_id": "ihtenant1"
   },
   {
@@ -5405,6 +5405,88 @@
     "metadata": {},
     "status": "active",
     "registered_at": "2026-07-03T10:00:00.000000+00:00",
+    "last_executed_at": null,
+    "is_active": true,
+    "enabled": false,
+    "tenant_id": "ihtenant1"
+  },
+  {
+    "agent_id": "medical-medicine-async-001",
+    "agent_name": "Medical Medicine Agent",
+    "display_name": "Medical Medicine Agent",
+    "agent_type": "framework",
+    "provider": "universal_provider",
+    "url": "http://localhost:8010",
+    "protocol_version": "1.0",
+    "agent_card": {
+      "name": "Medical Medicine Agent",
+      "description": "Provides general educational medicine information with asynchronous progress updates.",
+      "version": "1.0.0",
+      "capabilities": {
+        "streaming": false,
+        "pushNotifications": true,
+        "stateTransitionHistory": true
+      }
+    },
+    "runtime": {
+      "type": "universal_provider",
+      "protocol": "http",
+      "http_config": {
+        "base_url": "http://localhost:8010",
+        "endpoints": {
+          "execute": {
+            "path": "/execute"
+          }
+        },
+        "http_method": "POST",
+        "headers": {
+          "Content-Type": "application/json",
+          "Accept": "application/json"
+        },
+        "timeout": 30,
+        "async_execution": true,
+        "callback_url": "http://localhost:8001/v1/async-agent/callback"
+      },
+      "input_schema": {
+        "query": {
+          "type": "string",
+          "required": true,
+          "source": "prompt",
+          "description": "Medicine or medication information question."
+        }
+      },
+      "output_schema": {
+        "response": {
+          "type": "string",
+          "display": true,
+          "description": "General educational medicine information response."
+        }
+      }
+    },
+    "skills": [
+      {
+        "id": "medicine-information",
+        "name": "Medicine Information",
+        "description": "Explain common medicine uses, safety considerations, side effects, and interaction questions as general educational information."
+      }
+    ],
+    "supported_input_modes": [
+      "text"
+    ],
+    "supported_output_modes": [
+      "text"
+    ],
+    "description": "Asynchronous medical medicine information agent that reports progress at 20 and 30 percent before returning its final response.",
+    "version": "1.0.0",
+    "tags": [
+      "medical",
+      "medicine",
+      "medication-information",
+      "async"
+    ],
+    "metadata": {},
+    "status": "active",
+    "registered_at": "2026-08-03T00:00:00.000000+00:00",
     "last_executed_at": null,
     "is_active": true,
     "enabled": true,

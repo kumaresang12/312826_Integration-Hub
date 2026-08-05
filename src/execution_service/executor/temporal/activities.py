@@ -385,6 +385,8 @@ async def resolve_and_execute_step(
         _act_info = activity.info()
         _wf_id = _act_info.workflow_id
         _wf_run_id = _act_info.workflow_run_id
+        context.metadata["workflow_id"] = _wf_id
+        context.metadata["workflow_run_id"] = _wf_run_id
 
         async def _signal_tool_result(tool_result: dict) -> None:
             _client = await _get_or_create_signal_client()

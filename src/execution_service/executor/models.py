@@ -53,6 +53,7 @@ class StepEventType(str, Enum):
     TOOL_AWAITING_APPROVAL = "tool_awaiting_approval"
     TOOL_AWAITING_FAILURE_ACTION = "tool_awaiting_failure_action"
     TOOL_AWAITING_ASYNC_AGENT = "tool_awaiting_async_agent"
+    ASYNC_AGENT_CALLBACK = "async_agent_callback"
     TOOL_AWAITING_AGENT_RESPONSE = "tool_awaiting_agent_response"
     # Per-tool real-time result event
     TOOL_RESULT = "tool_result"

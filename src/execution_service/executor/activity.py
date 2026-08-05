@@ -2291,6 +2291,21 @@ class ExecuteStepActivity(Activity):
             context=context,
         )
 
+        if http_config.get("async_execution"):
+            callback_url = http_config.get("callback_url") or os.getenv(
+                "ASYNC_AGENT_CALLBACK_URL",
+                "http://host.docker.internal:8001/v1/async-agent/callback",
+            )
+            payload_data.update(
+                {
+                    "callback_url": callback_url,
+                    "workflow_id": context.metadata.get("workflow_id"),
+                    "run_id": context.metadata.get("workflow_run_id"),
+                    "step_id": step.step_id,
+                    "agent_id": agent.agent_id,
+                }
+            )
+
         logger.info(f"Payload: {payload_data}")
         if files:
             logger.info(f"Files: {list(files.keys())}")

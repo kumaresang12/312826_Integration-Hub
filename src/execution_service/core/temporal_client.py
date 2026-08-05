@@ -472,6 +472,21 @@ class ExecutionServiceTemporalClient(TemporalClientWrapper):
         handle = client.get_workflow_handle(workflow_id)
         await handle.signal(JourneyExecutionWorkflow.hitl_tool_response_signal, payload)
 
+    async def send_async_agent_callback(
+        self,
+        workflow_id: str,
+        payload: dict[str, Any],
+        run_id: str | None = None,
+    ) -> None:
+        """Persist an async-agent callback in the targeted workflow run."""
+        from execution_service.executor.temporal.workflow import (
+            JourneyExecutionWorkflow,
+        )
+
+        client = self._get_client()
+        handle = client.get_workflow_handle(workflow_id, run_id=run_id)
+        await handle.signal(JourneyExecutionWorkflow.async_agent_callback_signal, payload)
+
     async def send_manual_pause(self, workflow_id: str) -> None:
         """Send manual pause signal to execution workflow.
 

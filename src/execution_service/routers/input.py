@@ -5,8 +5,10 @@ Send HITL input/approval to a running journey execution.
 """
 
 import logging
+import os
 from typing import Any
 
+import httpx
 from auth import TokenClaims, get_token_claims
 from fastapi import APIRouter, Depends, Header, HTTPException
 
@@ -67,6 +69,33 @@ async def send_journey_input(
 
     try:
         _is_manual = request.payload and request.payload.get("type") == "manual"
+        _scenario = (request.payload or {}).get("scenario")
+
+        if _scenario in {"medical_medicine_approval", "medical_medicine_input"}:
+            decision = (request.payload or {}).get("decision")
+            if not decision:
+                decision = "approved" if request.signal == "resume" else "rejected"
+            resume_url = os.getenv(
+                "MEDICAL_AGENT_RESUME_URL",
+                "http://localhost:8010/api/medical/resume",
+            )
+            async with httpx.AsyncClient(timeout=30.0) as medical_client:
+                response = await medical_client.post(
+                    resume_url,
+                    json={
+                        "workflow_id": exec_workflow_id,
+                        "gate_id": (request.payload or {}).get("gate_id"),
+                        "decision": decision,
+                        "note": request.comment or (request.payload or {}).get("note"),
+                        "user_input": (request.payload or {}).get("user_message"),
+                    },
+                )
+                response.raise_for_status()
+            return SendInputResponse(
+                journey_id=journey_id,
+                signal=request.signal,
+                step_id=request.step_id,
+            )
 
         if request.signal == "resume":
             if _is_manual:

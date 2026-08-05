@@ -567,6 +567,60 @@ class JourneyExecutionWorkflow:
         self._hitl.handle_tool_hitl_signal(payload)
 
     @workflow.signal
+    async def async_agent_callback_signal(self, payload: dict[str, Any]) -> None:
+        """Persist an async-agent callback and resume on terminal updates."""
+        progress = payload.get("progress")
+        status = str(payload.get("status", "processing")).lower()
+        step_id = payload.get("step_id", "")
+        agent_id = payload.get("agent_id") or payload.get("tool_name", "")
+
+        if payload.get("event_type") == "hitl":
+            hitl_data = payload.get("data") or {}
+            scenario = hitl_data.get("scenario", "medical_medicine_approval")
+            event_type = (
+                StepEventType.TOOL_AWAITING_CONVERSATIONAL
+                if scenario == "medical_medicine_input"
+                else StepEventType.TOOL_AWAITING_APPROVAL
+            )
+            self._emit_event(
+                StepEvent(
+                    type=event_type,
+                    message=payload.get("message") or "Medical review approval required.",
+                    hitl_context={
+                        **hitl_data,
+                        "scenario": scenario,
+                        "tool_name": agent_id,
+                        "tool_index": payload.get("tool_index", 0),
+                        "step_id": step_id,
+                        "progress": progress,
+                    },
+                )
+            )
+            return
+
+        self._emit_event(
+            StepEvent(
+                type=StepEventType.ASYNC_AGENT_CALLBACK,
+                message=payload.get("message") or f"Async agent progress: {progress}%",
+                hitl_context=payload,
+            )
+        )
+
+        if status not in {"completed", "success", "failed", "error"}:
+            return
+
+        response = {
+            **payload,
+            "step_id": step_id,
+            "tool_name": agent_id,
+            "scenario": "async_agent_polling",
+            "decision": "reject" if status in {"failed", "error"} else "accept",
+            "output": payload.get("output", ""),
+            "output_data": payload.get("output_data", {}),
+        }
+        self._hitl.handle_tool_hitl_signal(response)
+
+    @workflow.signal
     async def update_step_output_signal(self, payload: dict[str, Any]) -> None:
         """Signal: update a completed step's output text.
 

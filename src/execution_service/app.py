@@ -17,6 +17,7 @@ import os
 from fastapi import APIRouter
 
 from execution_service.routers.context import router as context_router
+from execution_service.routers.async_agent_callback import router as async_agent_callback_router
 from execution_service.routers.execute import router as execute_router
 from execution_service.routers.execute import set_execution_client
 from execution_service.routers.health import router as health_router
@@ -48,6 +49,7 @@ def get_all_routers() -> list[APIRouter]:
     """Return all execution service routers for mounting in the main app."""
     return [
         health_router,
+        async_agent_callback_router,
         journeys_router,
         steps_router,
         execute_router,

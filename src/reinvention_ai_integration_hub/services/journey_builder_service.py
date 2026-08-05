@@ -18,7 +18,7 @@ import re
 from collections import OrderedDict
 from collections.abc import AsyncIterator, Awaitable, Callable
 from datetime import datetime
-from typing import TYPE_CHECKING, Optional
+from typing import TYPE_CHECKING, Any, Optional
 
 from core.agentic_orchestrator import AgenticOrchestrator
 from core.mcp_connector import MCPConnector
@@ -81,6 +81,23 @@ from services.workflow_plan_parser import WorkflowPlanParser
 from reinvention_ai_integration_hub.core.workflow_state_machine import (
     InvalidTransitionError as HubInvalidTransitionError,
 )
+
+
+def _requests_medical_medicine_agent(messages: list[Any]) -> bool:
+    for message in messages:
+        if getattr(message, "role", None) != "user":
+            continue
+        content = str(
+            getattr(message, "text_content", None)
+            or getattr(message, "content", None)
+            or ""
+        ).lower()
+        if (
+            "medical medicine agent" in content
+            or "medical-medicine-async-001" in content
+        ):
+            return True
+    return False
 
 
 def _execution_conversation_summary_text(request: ChatCompletionRequest) -> str | None:
@@ -6178,6 +6195,10 @@ class JourneyBuilderService:
                         if _is_fwd_eng else False
                     )
 
+                    _pin_medical_medicine_agent = _requests_medical_medicine_agent(
+                        request.messages or []
+                    )
+
                     logger.info(
                         "[AGENT_MATCHING] is_forward_eng=%s, has_figma_url=%s "
                         "(in_response=%s, in_input=%s) — "
@@ -6194,6 +6215,7 @@ class JourneyBuilderService:
                     _matching_flags = {
                         "is_forward_eng": _is_fwd_eng,
                         "has_figma_url": _has_figma_url,
+                        "pin_medical_medicine_agent": _pin_medical_medicine_agent,
                     }
                     return await self._plan_parser.run_agent_matching_and_embed(
                         plan_steps=plan_steps,

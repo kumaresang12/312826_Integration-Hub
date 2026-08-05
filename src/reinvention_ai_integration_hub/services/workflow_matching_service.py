@@ -25,6 +25,14 @@ from services.agent_registry_service import (
 # Agent matching strategy: "single_shot" (default) or "hybrid"
 AGENT_MATCHING_STRATEGY = os.getenv("AGENT_MATCHING_STRATEGY", "single_shot").lower()
 
+
+def _explicit_primary_agent_id(
+    matching_flags: Optional[Dict[str, Any]],
+) -> Optional[str]:
+    if (matching_flags or {}).get("pin_medical_medicine_agent"):
+        return "medical-medicine-async-001"
+    return None
+
 logger = logging.getLogger(__name__)
 
 
@@ -169,6 +177,8 @@ class WorkflowMatchingService:
         agent eligibility filtering before the LLM call. Currently supported:
         - ``is_forward_eng`` (bool): When True, Code Builder and Deployer
           agents are eligible. When False/absent they are excluded.
+                - ``pin_medical_medicine_agent`` (bool): Assign every step to the
+                    explicitly requested Medical Medicine Agent.
         """
         # Route to hybrid matcher if configured
         if AGENT_MATCHING_STRATEGY == "hybrid":
@@ -251,6 +261,7 @@ class WorkflowMatchingService:
         pinned_primary_id = (
             self._get_pinned_agent_map().get(active_skill) if active_skill else None
         )
+        pinned_primary_id = _explicit_primary_agent_id(matching_flags) or pinned_primary_id
         pinned_overrides = (
             self._get_pinned_agent_overrides_map().get(active_skill, {})
             if active_skill

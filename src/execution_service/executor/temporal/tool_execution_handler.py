@@ -54,6 +54,13 @@ def _sanitize_activity_id(step_dict: dict[str, Any]) -> str:
     return f"{step_tag}_{safe_name}"
 
 
+def _should_emit_tool_hitl_event(scenario: str, tool_name: str) -> bool:
+    return not (
+        scenario == "async_agent_polling"
+        and tool_name == "medical-medicine-async-001"
+    )
+
+
 class ToolExecutionHandler:
     """
     Handles step/tool execution within a Temporal workflow.
@@ -269,14 +276,15 @@ class ToolExecutionHandler:
                 sse_event_type = event_type_map.get(
                     scenario, StepEventType.TOOL_AWAITING_FAILURE_ACTION
                 )
-                wf._emit_event(
-                    StepEvent(
-                        type=sse_event_type,
-                        step=NormalizedStep.model_validate(_current_step_dict),
-                        message=hitl_ctx.get("message", "Human input required."),
-                        hitl_context=hitl_ctx,
+                if _should_emit_tool_hitl_event(scenario, tool_name):
+                    wf._emit_event(
+                        StepEvent(
+                            type=sse_event_type,
+                            step=NormalizedStep.model_validate(_current_step_dict),
+                            message=hitl_ctx.get("message", "Human input required."),
+                            hitl_context=hitl_ctx,
+                        )
                     )
-                )
 
                 # Wait for the hitl_tool_response_signal
                 response = await wf._hitl.wait_for_tool_hitl(
