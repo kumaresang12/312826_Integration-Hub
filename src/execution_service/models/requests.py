@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import AliasChoices, BaseModel, Field
 
 
 class CreateJourneyRequest(BaseModel):
@@ -72,7 +72,12 @@ class ExecuteJourneyRequest(BaseModel):
     )
     locale: str | None = Field(
         None,
-        description="User's preferred locale (e.g. 'fr', 'de') for translating system-generated event messages.",
+        validation_alias=AliasChoices("preferredLanguage", "locale"),
+        description=(
+            "Preferred language for system-generated execution event messages. "
+            "Accepts either `preferredLanguage` (Canvas contract) or `locale` "
+            "for backward compatibility."
+        ),
     )
 
 

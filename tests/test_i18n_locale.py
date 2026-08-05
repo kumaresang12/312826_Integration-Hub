@@ -22,6 +22,7 @@ from reinvention_ai_integration_hub.utils.locale import (
     resolve_locale,
     t,
 )
+from execution_service.models.requests import ExecuteJourneyRequest
 from reinvention_ai_integration_hub.models.chat_completion import (
     ChatCompletionRequest,
     ChatMessage,
@@ -228,4 +229,26 @@ class TestPreferredLanguageField:
     @pytest.mark.parametrize("code", ["de", "fr", "pt", "cs", "hu", "zh", "it", "ja", "en"])
     def test_canvas_codes_supported(self, code):
         assert resolve_locale(code) == code
+
+
+class TestExecutionPreferredLanguageField:
+    def test_execution_preferred_language_populates_locale(self):
+        req = ExecuteJourneyRequest(**{"preferredLanguage": "fr"})
+        assert req.locale == "fr"
+
+    def test_execution_locale_key_still_accepted(self):
+        req = ExecuteJourneyRequest(locale="de")
+        assert req.locale == "de"
+
+    def test_execution_preferred_language_drives_journey_start_translation(self):
+        req = ExecuteJourneyRequest(**{"preferredLanguage": "fr"})
+        resolved = resolve_locale(req.locale, None, None)
+        msg = t(
+            "journey_lifecycle.journey_run_started",
+            resolved,
+            total_steps=2,
+            max_concurrent=10,
+        )
+        assert "Démarrage" in msg
+        assert "Starting execution" not in msg
 
