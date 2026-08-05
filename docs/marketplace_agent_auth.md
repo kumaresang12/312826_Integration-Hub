@@ -117,9 +117,71 @@ Function: `transform_marketplace_manifest(manifest, tenant_id, subject_token)`
 | `oauth`, `oauth2` | `jwt` |
 | `bearerToken`, `bearer_token`, `bearer`, `jwt` | `jwt` |
 | `apiKey`, `api_key` | `api_key` |
+| `azure`, `azure_ai_foundry`, `entra`, `entra_id`, `azure_ad` | `azure_ad` |
+| `gcp`, `vertex_ai`, `vertexai`, `vertex`, `google_service_account`, `gcp_service_account` | `gcp_service_account` |
+| `aws_sigv4`, `aws_iam`, `sigv4`, `iam` | `sigv4` |
 | `none` or absent | `none` |
 
+### Cloud runtime auth types (dynamic multi-runtime support)
+
+Beyond marketplace OBO flows, the execution service resolves auth for cloud
+agent runtimes directly from the agent's `runtime.http_config.auth` block. These
+credentials are **static** and stored in the registry (not fetched via the
+marketplace OBO exchange).
+
+| `auth.type` | Runtime | Mechanism | Header model |
+|---|---|---|---|
+| `azure_ad` | Azure AI Foundry | Entra ID client-credentials OAuth2 → bearer token | `Authorization: Bearer <token>` (pre-resolved) |
+| `gcp_service_account` | Vertex AI / GCP | Service-account key → OAuth2 access token (`google-auth`) | `Authorization: Bearer <token>` (pre-resolved) |
+| `sigv4` | AWS Bedrock AgentCore | AWS Signature V4 request signing (`botocore`) | Signed per-request at call site (**not** a static header) |
+
+**`azure_ad` config fields:**
+
+```json
+{
+  "type": "azure_ad",
+  "tenant_id": "<entra-tenant-id>",
+  "client_id": "<app-client-id>",
+  "client_secret": "<app-client-secret>",
+  "scope": "https://ai.azure.com/.default"   // optional, defaults shown
+}
+```
+
+**`gcp_service_account` config fields:**
+
+```json
+{
+  "type": "gcp_service_account",
+  "service_account_info": { /* full SA key JSON as an object */ },
+  // OR: "service_account_json": "<SA key JSON as a string>",
+  "scopes": "https://www.googleapis.com/auth/cloud-platform"  // optional; string or list
+}
+```
+
+**`sigv4` config fields:**
+
+```json
+{
+  "type": "sigv4",
+  "region": "eu-central-1",
+  "service": "bedrock-agentcore",   // optional, default: bedrock-agentcore
+  "access_key_id": "<AWS_ACCESS_KEY_ID>",
+  "secret_access_key": "<AWS_SECRET_ACCESS_KEY>",
+  "session_token": ""               // optional, for temporary credentials
+}
+```
+
+> **SigV4 limitation:** Signature V4 signs the exact request body, so the body
+> must be serialized and transmitted verbatim. Only `application/json` and
+> `application/x-www-form-urlencoded` bodies are supported. **`multipart/form-data`
+> bodies cannot be signed** — such requests are sent unsigned with a logged
+> warning. Because the signature is request-aware, `sigv4` does **not** produce a
+> static `Authorization` header from `resolve_auth_headers` (which returns `{}`);
+> instead the request is signed at the call site after it is fully built, for both
+> HTTP-direct and A2A JSON-RPC dispatch.
+
 ### What is stored vs. what is NOT
+
 
 ```
 Stored in registry (safe to persist):

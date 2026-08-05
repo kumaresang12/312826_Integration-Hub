@@ -76,6 +76,63 @@ def test_has_inline_auth_credentials_false_for_type_only():
     assert ma.has_inline_auth_credentials({"type": "oauth"}) is False
 
 
+def test_has_inline_auth_credentials_detects_azure_ad():
+    auth = {
+        "type": "azure_ad",
+        "tenant_id": "tenant-1",
+        "client_id": "client-1",
+        "client_secret": "secret-1",
+    }
+    assert ma.has_inline_auth_credentials(auth) is True
+    assert ma.has_inline_auth_credentials({"type": "azure_ad", "tenant_id": "t"}) is False
+
+
+def test_has_inline_auth_credentials_detects_gcp_service_account():
+    assert ma.has_inline_auth_credentials(
+        {"type": "gcp_service_account", "service_account_info": {"client_email": "sa@x"}}
+    ) is True
+    assert ma.has_inline_auth_credentials(
+        {"type": "vertex_ai", "service_account_json": "{}"}
+    ) is True
+    assert ma.has_inline_auth_credentials({"type": "gcp_service_account"}) is False
+
+
+def test_has_inline_auth_credentials_detects_sigv4():
+    auth = {
+        "type": "sigv4",
+        "region": "eu-central-1",
+        "access_key_id": "AKID",
+        "secret_access_key": "SECRET",
+    }
+    assert ma.has_inline_auth_credentials(auth) is True
+    # aws_ prefixed aliases are also accepted
+    assert ma.has_inline_auth_credentials(
+        {
+            "type": "aws_sigv4",
+            "aws_region": "us-east-1",
+            "aws_access_key_id": "AKID",
+            "aws_secret_access_key": "SECRET",
+        }
+    ) is True
+    assert ma.has_inline_auth_credentials({"type": "sigv4", "region": "us-east-1"}) is False
+
+
+@pytest.mark.parametrize(
+    "raw,expected",
+    [
+        ("azure", "azure_ad"),
+        ("azure_ai_foundry", "azure_ad"),
+        ("entra_id", "azure_ad"),
+        ("gcp", "gcp_service_account"),
+        ("vertex_ai", "gcp_service_account"),
+        ("aws_sigv4", "sigv4"),
+        ("iam", "sigv4"),
+    ],
+)
+def test_map_auth_type_cloud_runtimes(raw, expected):
+    assert ma.map_auth_type(raw) == expected
+
+
 def test_get_contribution_id_from_metadata():
     assert ma.get_contribution_id_from_metadata(
         {"contribution_id": _VALID_UUID}

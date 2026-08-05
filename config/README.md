@@ -78,6 +78,29 @@ Defines agent registry entries with their capabilities, skills, and connection d
 ]
 ```
 
+### Cloud runtime auth types
+
+Agents whose `runtime.http_config.auth` block targets a cloud runtime are
+authenticated dynamically by the execution service. Supported `auth.type` values:
+
+| `auth.type` | Runtime | Credentials in `auth` block |
+|---|---|---|
+| `azure_ad` | Azure AI Foundry | `tenant_id`, `client_id`, `client_secret`, optional `scope` |
+| `gcp_service_account` | Vertex AI / GCP | `service_account_info` (object) **or** `service_account_json` (string), optional `scopes` |
+| `sigv4` | AWS Bedrock AgentCore | `region`, optional `service` (default `bedrock-agentcore`), `access_key_id`, `secret_access_key`, optional `session_token` |
+
+`azure_ad` and `gcp_service_account` produce a `Bearer` token injected as the
+`Authorization` header. `sigv4` uses AWS Signature V4 request signing, applied at
+the call site after the request is built (for both HTTP-direct and A2A dispatch).
+
+> **SigV4 limitation:** only `application/json` and
+> `application/x-www-form-urlencoded` bodies can be signed. `multipart/form-data`
+> requests are sent unsigned with a logged warning.
+
+See `bedrock-agentcore-sigv4-019`, `azure-ai-foundry-020`, and `vertex-ai-021` in
+`sample_agents.json` for complete examples (they ship disabled — set
+`enabled: true` and replace the placeholder credentials to use them).
+
 ## Usage
 
 ### Loading Sample Data

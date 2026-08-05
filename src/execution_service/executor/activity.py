@@ -2109,6 +2109,38 @@ class ExecuteStepActivity(Activity):
             caller_token or "",
         )
 
+    def _build_request_signer(self, context: StepContext):
+        """Return a per-request signer for request-aware auth (e.g. SigV4).
+
+        Returns ``None`` unless the agent's ``runtime.http_config.auth`` declares a
+        signing auth type. The returned callable has the signature
+        ``(method, url, headers, body_bytes) -> extra_headers`` and is applied at
+        the call site so the signature covers the exact transmitted request.
+        """
+        agent = context.agent
+        http_config = (agent.runtime or {}).get("http_config") or {}
+        auth_cfg = http_config.get("auth") or {}
+
+        try:
+            from .agent_auth_provider import get_auth_provider, requires_request_signing
+        except ImportError:
+            from execution_service.executor.agent_auth_provider import (
+                get_auth_provider,
+                requires_request_signing,
+            )
+
+        if not requires_request_signing(auth_cfg):
+            return None
+
+        provider = get_auth_provider()
+
+        def _sign(
+            method: str, url: str, headers: dict[str, str], body: bytes
+        ) -> dict[str, str]:
+            return provider.sign_request(auth_cfg, method, url, headers, body)
+
+        return _sign
+
     @staticmethod
     def _should_stream_collect(agent: Any, response_content_type: str) -> bool:
         """Decide whether to attempt IH-collect for a streamed response.
@@ -2340,6 +2372,39 @@ class ExecuteStepActivity(Activity):
             # For JSON (default), use json parameter
             request_kwargs["json"] = payload_data
             request_kwargs["headers"] = headers
+
+        # ── AWS SigV4 request signing (request-aware auth) ──
+        # Signing must cover the exact bytes transmitted, so serialize the body
+        # here and send it verbatim via ``data=``. Multipart bodies are not
+        # signable and are sent unsigned.
+        signer = self._build_request_signer(context)
+        if signer:
+            if content_type_normalized == "multipart/form-data":
+                logger.warning(
+                    "[HTTP-AGENT] SigV4 signing is not supported for "
+                    "multipart/form-data bodies; sending request unsigned for "
+                    "agent %s",
+                    agent.agent_id,
+                )
+            else:
+                from urllib.parse import urlencode as _urlencode_sign
+
+                if content_type_normalized == "application/x-www-form-urlencoded":
+                    body_bytes = _urlencode_sign(payload_data).encode("utf-8")
+                    body_content_type = "application/x-www-form-urlencoded"
+                else:
+                    body_bytes = json.dumps(payload_data).encode("utf-8")
+                    body_content_type = content_type or "application/json"
+
+                sign_headers = dict(request_kwargs.get("headers") or {})
+                sign_headers["Content-Type"] = body_content_type
+                sign_headers.update(
+                    signer("POST", api_url, sign_headers, body_bytes)
+                )
+
+                request_kwargs.pop("json", None)
+                request_kwargs["data"] = body_bytes
+                request_kwargs["headers"] = sign_headers
 
         # Execute single HTTP POST request
         logger.info(
@@ -3134,6 +3199,7 @@ class ExecuteStepActivity(Activity):
             timeout=timeout,
             headers=extra_headers or None,
             method=rpc_method,
+            request_signer=self._build_request_signer(context),
         )
 
         # Retry loop — if the agent replies with state="input-required"

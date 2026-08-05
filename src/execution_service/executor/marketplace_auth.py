@@ -105,6 +105,20 @@ def map_auth_type(auth_type: str) -> str:
         "bearer_token": "jwt",
         "bearer": "jwt",
         "apikey": "api_key",
+        # Azure AI Foundry (Entra ID)
+        "azure": "azure_ad",
+        "azure_ai_foundry": "azure_ad",
+        "entra": "azure_ad",
+        "entra_id": "azure_ad",
+        # Vertex AI / GCP service account
+        "gcp": "gcp_service_account",
+        "vertex_ai": "gcp_service_account",
+        "vertexai": "gcp_service_account",
+        "google_service_account": "gcp_service_account",
+        # AWS Bedrock AgentCore (SigV4)
+        "aws_sigv4": "sigv4",
+        "aws_iam": "sigv4",
+        "iam": "sigv4",
     }
     return aliases.get(normalized, normalized or "none")
 
@@ -150,6 +164,32 @@ def has_inline_auth_credentials(auth_config: dict[str, Any] | None) -> bool:
 
     if auth_type == "api_key":
         return bool(auth_config.get("token") or auth_config.get("api_key"))
+
+    if auth_type == "azure_ad":
+        return bool(
+            auth_config.get("tenant_id")
+            and auth_config.get("client_id")
+            and auth_config.get("client_secret")
+        )
+
+    if auth_type == "gcp_service_account":
+        return bool(
+            auth_config.get("service_account_info")
+            or auth_config.get("service_account_json")
+        )
+
+    if auth_type == "sigv4":
+        return bool(
+            (
+                auth_config.get("access_key_id")
+                or auth_config.get("aws_access_key_id")
+            )
+            and (
+                auth_config.get("secret_access_key")
+                or auth_config.get("aws_secret_access_key")
+            )
+            and (auth_config.get("region") or auth_config.get("aws_region"))
+        )
 
     return False
 

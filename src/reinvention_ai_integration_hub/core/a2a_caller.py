@@ -54,7 +54,7 @@ Usage::
 import json
 import logging
 import uuid
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 import httpx
 
@@ -62,6 +62,11 @@ logger = logging.getLogger(__name__)
 
 # Well-known endpoint defined by the A2A spec.
 _WELL_KNOWN_PATH = "/.well-known/agent.json"
+
+# Optional per-request signer: (method, url, headers, body_bytes) -> extra headers.
+# Used for request-aware auth such as AWS SigV4 where the signature depends on
+# the exact serialized request body.
+RequestSigner = Callable[[str, str, Dict[str, str], bytes], Dict[str, str]]
 
 
 class A2ACallerError(Exception):
@@ -210,6 +215,7 @@ async def fetch_agent_card(
     *,
     client: Optional[httpx.AsyncClient] = None,
     timeout: float = 15.0,
+    request_signer: Optional[RequestSigner] = None,
 ) -> Dict[str, Any]:
     """Fetch the A2A agent card from the well-known endpoint.
 
@@ -218,6 +224,9 @@ async def fetch_agent_card(
 
     Returns the raw card dict so callers can inspect any extension fields
     the agent may expose.
+
+    When ``request_signer`` is provided, each discovery GET is signed
+    (e.g. AWS SigV4 for Bedrock AgentCore).
     """
     base = agent_base_url.rstrip("/")
     paths = [_WELL_KNOWN_PATH, "/.well-known/agent-card.json"]
@@ -230,7 +239,10 @@ async def fetch_agent_card(
         for path in paths:
             url = f"{base}{path}"
             try:
-                resp = await client.get(url)
+                get_headers: Dict[str, str] = {}
+                if request_signer:
+                    get_headers = dict(request_signer("GET", url, {}, b""))
+                resp = await client.get(url, headers=get_headers or None)
                 if resp.status_code == 200:
                     card = resp.json()
                     logger.info(
@@ -263,6 +275,7 @@ async def call_a2a_jsonrpc(
     headers: Optional[Dict[str, str]] = None,
     client: Optional[httpx.AsyncClient] = None,
     timeout: float = 620.0,
+    request_signer: Optional[RequestSigner] = None,
 ) -> Any:
     """Send a JSON-RPC 2.0 request to an A2A agent and return ``result``.
 
@@ -274,6 +287,10 @@ async def call_a2a_jsonrpc(
             "method": "<method>",
             "params": { ... }
         }
+
+    When ``request_signer`` is provided, the JSON-RPC body is serialized to
+    bytes, signed (e.g. AWS SigV4), and posted verbatim so the signature
+    matches the transmitted body.
 
     Raises :class:`A2AJsonRpcError` when the response contains an
     ``error`` object.
@@ -303,7 +320,16 @@ async def call_a2a_jsonrpc(
         logger.info(f"[A2A-RPC] Headers: {json.dumps(request_headers, default=str)}")
         logger.info(f"[A2A-RPC] Body: {json.dumps(payload, default=str)}")
 
-        resp = await client.post(url, json=payload, headers=request_headers)
+        if request_signer:
+            # Sign the exact serialized body bytes we will transmit.
+            body_bytes = json.dumps(payload).encode("utf-8")
+            signed = request_signer("POST", url, request_headers, body_bytes)
+            request_headers.update(signed)
+            resp = await client.post(
+                url, content=body_bytes, headers=request_headers
+            )
+        else:
+            resp = await client.post(url, json=payload, headers=request_headers)
         resp.raise_for_status()
 
         content_type = (resp.headers.get("content-type") or "").lower()
@@ -501,6 +527,10 @@ class A2ACaller:
     method : str, optional
         JSON-RPC method name (default ``message/send``).
         Override when an agent uses a non-standard method.
+    request_signer : callable, optional
+        Per-request signer ``(method, url, headers, body_bytes) -> headers`` for
+        request-aware auth such as AWS SigV4 (Bedrock AgentCore). When set, the
+        JSON-RPC body and agent-card discovery GET are signed.
     """
 
     def __init__(
@@ -509,15 +539,21 @@ class A2ACaller:
         card_timeout: float = 15.0,
         headers: Optional[Dict[str, str]] = None,
         method: str = DEFAULT_A2A_METHOD,
+        request_signer: Optional[RequestSigner] = None,
     ):
         self.timeout = timeout
         self.card_timeout = card_timeout
         self.headers = headers
         self.method = method
+        self.request_signer = request_signer
 
     async def discover(self, agent_base_url: str) -> Dict[str, Any]:
         """Layer 1 — Fetch and return the agent card."""
-        return await fetch_agent_card(agent_base_url, timeout=self.card_timeout)
+        return await fetch_agent_card(
+            agent_base_url,
+            timeout=self.card_timeout,
+            request_signer=self.request_signer,
+        )
 
     async def call_rpc(
         self,
@@ -532,6 +568,7 @@ class A2ACaller:
             params,
             headers=self.headers,
             timeout=self.timeout,
+            request_signer=self.request_signer,
         )
 
     async def send_message(

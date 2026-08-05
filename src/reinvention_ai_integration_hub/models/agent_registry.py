@@ -49,6 +49,10 @@ class AuthType(str, Enum):
     OAUTH = "oauth"
     IAM = "iam"
     NONE = "none"
+    # Cloud runtime auth types
+    SIGV4 = "sigv4"  # AWS Bedrock AgentCore (Signature V4 request signing)
+    AZURE_AD = "azure_ad"  # Azure AI Foundry (Entra ID client credentials)
+    GCP_SERVICE_ACCOUNT = "gcp_service_account"  # Vertex AI / GCP service account
 
 
 class AgentSkill(BaseModel):
