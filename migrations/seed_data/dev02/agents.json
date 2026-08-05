@@ -150,7 +150,7 @@
         "headers": {
           "Content-Type": "multipart/form-data",
           "Accept": "application/json",
-          "X-API-KEY": "ihagentkey123"
+          "X-API-KEY": "${IH_AGENT_API_KEY}"
         },
         "timeout": 620,
         "auth": {
