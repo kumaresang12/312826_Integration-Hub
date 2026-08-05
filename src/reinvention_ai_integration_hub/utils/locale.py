@@ -334,6 +334,17 @@ CATALOG: dict[str, dict[str, str]] = {
         "zh": "正在优化",
         "ja": "調整中",
     },
+    "agent_activity.designing_journey": {
+        "en": "Designing your journey...",
+        "de": "Ihre Reise wird entworfen...",
+        "fr": "Conception de votre parcours...",
+        "it": "Progettazione del tuo percorso...",
+        "pt": "Projetando sua jornada...",
+        "cs": "Navrhování vaší cesty...",
+        "hu": "Az Ön útjának tervezése...",
+        "zh": "正在设计您的旅程...",
+        "ja": "ジャーニーを設計中...",
+    },
     "agent_activity.plan_ready": {
         "en": "Plan Ready",
         "de": "Plan bereit",
@@ -762,6 +773,83 @@ CATALOG: dict[str, dict[str, str]] = {
         "zh": "演示文稿",
         "ja": "プレゼンテーション",
     },
+    "journey.post_exec.success_banner": {
+        "en": "All journey steps have been executed successfully!",
+        "de": "Alle Journey-Schritte wurden erfolgreich ausgeführt!",
+        "fr": "Toutes les étapes du parcours ont été exécutées avec succès !",
+        "it": "Tutti i passaggi del percorso sono stati eseguiti con successo!",
+        "pt": "Todas as etapas da jornada foram executadas com sucesso!",
+        "cs": "Všechny kroky cesty byly úspěšně provedeny!",
+        "hu": "A folyamat minden lépése sikeresen végrehajtásra került!",
+        "zh": "所有旅程步骤均已成功执行！",
+        "ja": "すべてのジャーニーステップが正常に実行されました！",
+    },
+    "journey.post_exec.question.presentation_or_document": {
+        "en": "Would you like me to generate a presentation or document summarizing this entire transformation journey?",
+        "de": "Möchten Sie, dass ich eine Präsentation oder ein Dokument zur Zusammenfassung dieser gesamten Transformationsreise erstelle?",
+        "fr": "Souhaitez-vous que je génère une présentation ou un document résumant l'ensemble de ce parcours de transformation ?",
+        "it": "Vuoi che generi una presentazione o un documento che riassuma l'intero percorso di trasformazione?",
+        "pt": "Você gostaria que eu gerasse uma apresentação ou um documento resumindo toda esta jornada de transformação?",
+        "cs": "Přejete si, abych vygeneroval prezentaci nebo dokument shrnující celou tuto transformační cestu?",
+        "hu": "Szeretné, hogy készítsek egy prezentációt vagy dokumentumot, amely összefoglalja ezt a teljes transzformációs folyamatot?",
+        "zh": "您希望我生成一份演示文稿或文档来总结整个转型旅程吗？",
+        "ja": "この変革ジャーニー全体を要約したプレゼンテーションまたはドキュメントを生成しましょうか？",
+    },
+    "journey.post_exec.question.comprehensive_deck": {
+        "en": "Would you like me to generate a comprehensive presentation deck summarizing this entire transformation journey?",
+        "de": "Möchten Sie, dass ich ein umfassendes Präsentationsdeck zur Zusammenfassung dieser gesamten Transformationsreise erstelle?",
+        "fr": "Souhaitez-vous que je génère un support de présentation complet résumant l'ensemble de ce parcours de transformation ?",
+        "it": "Vuoi che generi un deck di presentazione completo che riassuma l'intero percorso di trasformazione?",
+        "pt": "Você gostaria que eu gerasse um deck de apresentação abrangente resumindo toda esta jornada de transformação?",
+        "cs": "Přejete si, abych vytvořil komplexní prezentační sadu shrnující celou tuto transformační cestu?",
+        "hu": "Szeretné, hogy készítsek egy átfogó prezentációs anyagot, amely összefoglalja ezt a teljes transzformációs folyamatot?",
+        "zh": "您希望我生成一份全面的演示文稿来总结整个转型旅程吗？",
+        "ja": "この変革ジャーニー全体を要約した包括的なプレゼンテーション資料を生成しましょうか？",
+    },
+    "journey.post_exec.option.generate_ppt": {
+        "en": "Generate PPT",
+        "de": "PPT generieren",
+        "fr": "Générer le PPT",
+        "it": "Genera PPT",
+        "pt": "Gerar PPT",
+        "cs": "Vygenerovat PPT",
+        "hu": "PPT létrehozása",
+        "zh": "生成 PPT",
+        "ja": "PPT を生成",
+    },
+    "journey.post_exec.option.generate_word": {
+        "en": "Generate Word",
+        "de": "Word generieren",
+        "fr": "Générer Word",
+        "it": "Genera Word",
+        "pt": "Gerar Word",
+        "cs": "Vygenerovat Word",
+        "hu": "Word létrehozása",
+        "zh": "生成 Word",
+        "ja": "Word を生成",
+    },
+    "journey.post_exec.option.no_thanks": {
+        "en": "No, Thank You",
+        "de": "Nein, danke",
+        "fr": "Non, merci",
+        "it": "No, grazie",
+        "pt": "Não, obrigado",
+        "cs": "Ne, děkuji",
+        "hu": "Nem, köszönöm",
+        "zh": "不，谢谢",
+        "ja": "いいえ、結構です",
+    },
+    "journey.post_exec.option.yes_generate_ppt": {
+        "en": "Yes, Generate PPT",
+        "de": "Ja, PPT generieren",
+        "fr": "Oui, générer le PPT",
+        "it": "Sì, genera PPT",
+        "pt": "Sim, gerar PPT",
+        "cs": "Ano, vygenerovat PPT",
+        "hu": "Igen, PPT létrehozása",
+        "zh": "是的，生成 PPT",
+        "ja": "はい、PPT を生成",
+    },
     "journey.decision.approved": {
         "en": "approved",
         "de": "genehmigt",
@@ -851,6 +939,52 @@ CATALOG: dict[str, dict[str, str]] = {
         "zh": "x-productCaller 只能包含字母数字字符、连字符和下划线",
         "ja": "x-productCaller には英数字、ハイフン、アンダースコアのみ使用できます",
     },
+    # -- Agent activity eventMessage: awaiting review label -----------------
+    "agent_activity.review_plan": {
+        "en": "Review your plan",
+        "de": "Überprüfen Sie Ihren Plan",
+        "fr": "Passez votre plan en revue",
+        "it": "Rivedi il tuo piano",
+        "pt": "Revise seu plano",
+        "cs": "Zkontrolujte svůj plán",
+        "hu": "Tekintse át a tervét",
+        "zh": "审查您的计划",
+        "ja": "プランを確認してください",
+    },
+    # -- Journey lifecycle event messages (execution service) ---------------
+    "journey_lifecycle.journey_run_started": {
+        "en": "Starting execution of {total_steps} steps (max {max_concurrent} concurrent)",
+        "de": "Ausführung von {total_steps} Schritten wird gestartet (max. {max_concurrent} gleichzeitig)",
+        "fr": "Démarrage de l'exécution de {total_steps} étapes (max {max_concurrent} simultanées)",
+        "it": "Avvio dell'esecuzione di {total_steps} passaggi (max {max_concurrent} simultanei)",
+        "pt": "Iniciando execução de {total_steps} etapas (máx. {max_concurrent} simultâneas)",
+        "cs": "Spouštění {total_steps} kroků (max. {max_concurrent} současně)",
+        "hu": "{total_steps} lépés végrehajtásának indítása (max. {max_concurrent} egyidejűleg)",
+        "zh": "正在启动 {total_steps} 个步骤的执行（最多 {max_concurrent} 个并发）",
+        "ja": "{total_steps} ステップの実行を開始しています（最大 {max_concurrent} 件同時実行）",
+    },
+    "journey_lifecycle.journey_run_completed": {
+        "en": "Execution completed successfully",
+        "de": "Ausführung erfolgreich abgeschlossen",
+        "fr": "Exécution terminée avec succès",
+        "it": "Esecuzione completata con successo",
+        "pt": "Execução concluída com sucesso",
+        "cs": "Provádění úspěšně dokončeno",
+        "hu": "A végrehajtás sikeresen befejeződött",
+        "zh": "执行已成功完成",
+        "ja": "実行が正常に完了しました",
+    },
+    "journey_lifecycle.journey_run_failed": {
+        "en": "Execution failed",
+        "de": "Ausführung fehlgeschlagen",
+        "fr": "Échec de l'exécution",
+        "it": "Esecuzione non riuscita",
+        "pt": "Falha na execução",
+        "cs": "Provádění selhalo",
+        "hu": "A végrehajtás sikertelen",
+        "zh": "执行失败",
+        "ja": "実行に失敗しました",
+    },
 }
 
 
@@ -899,10 +1033,13 @@ _MESSAGE_LABEL_TO_KEY: dict[str, str] = {
     "Executing": "agent_activity.executing",
     "Executed": "agent_activity.executed",
     "Complete": "agent_activity.complete",
+    "Review your plan": "agent_activity.review_plan",
     # Identity: when the key itself is passed as eventMessage
+    "agent_activity.review_plan": "agent_activity.review_plan",
     "agent_activity.context_gathering": "agent_activity.context_gathering",
     "agent_activity.context_gathered": "agent_activity.context_gathered",
     "agent_activity.refining": "agent_activity.refining",
+    "agent_activity.designing_journey": "agent_activity.designing_journey",
     "agent_activity.plan_ready": "agent_activity.plan_ready",
     "agent_activity.reviewing": "agent_activity.reviewing",
     "agent_activity.approved": "agent_activity.approved",
@@ -933,3 +1070,30 @@ def event_status_key(label: str | None) -> str | None:
     if not label:
         return None
     return _STATUS_LABEL_TO_KEY.get(label)
+
+
+def translate_event_message(label: str | None, locale: str | None) -> str | None:
+    """Translate an eventMessage label into ``locale`` using the catalog.
+
+    If no catalog key exists for the label, returns the original label unchanged
+    so the English fallback is always preserved.
+    """
+    if not label:
+        return label
+    key = _MESSAGE_LABEL_TO_KEY.get(label)
+    if not key:
+        return label
+    return t(key, locale)
+
+
+def translate_event_status(label: str | None, locale: str | None) -> str | None:
+    """Translate an eventStatus label into ``locale`` using the catalog.
+
+    If no catalog key exists for the label, returns the original label unchanged.
+    """
+    if not label:
+        return label
+    key = _STATUS_LABEL_TO_KEY.get(label)
+    if not key:
+        return label
+    return t(key, locale)

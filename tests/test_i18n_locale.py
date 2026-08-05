@@ -144,6 +144,11 @@ class TestTranslate:
         assert "genehmigt" in msg.lower()
         assert "Your plan has been approved" not in msg
 
+    def test_post_execution_offer_question_localized_in_german(self):
+        msg = t("journey.post_exec.question.presentation_or_document", "de")
+        assert "Möchten Sie" in msg
+        assert "Would you like" not in msg
+
 
 # --------------------------------------------------------------------------- #
 # event key lookups

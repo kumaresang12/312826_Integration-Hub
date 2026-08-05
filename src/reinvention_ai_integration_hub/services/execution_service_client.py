@@ -186,6 +186,7 @@ class ExecutionServiceClient:
         presigned_urls: list[str] | None = None,
         conversation_summary: str | None = None,
         token: str | None = None,
+        locale: str | None = None,
     ) -> AsyncIterator[str]:
         """
         POST /v1/journeys/{journey_id}/execute/stream — start execution
@@ -201,13 +202,17 @@ class ExecutionServiceClient:
         if conversation_summary:
             body["conversation_summary"] = conversation_summary
 
+        headers = self._headers(tenant_id, token)
+        if locale and locale != "en":
+            headers["x-locale"] = locale
+
         client = await self._get_client()
         try:
             async with client.stream(
                 "POST",
                 f"/v1/journeys/{journey_id}/execute/stream",
                 json=body or None,
-                headers=self._headers(tenant_id, token),
+                headers=headers,
                 timeout=httpx.Timeout(1800.0, connect=10.0),
             ) as resp:
                 resp.raise_for_status()

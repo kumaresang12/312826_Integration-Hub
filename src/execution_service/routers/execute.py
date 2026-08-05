@@ -25,6 +25,7 @@ from execution_service.executor.event_formatter import format_step_event_as_sse
 from utils.control_team_event_emitter import (
     emit_control_team_event,
 )
+from utils.locale import resolve_locale
 
 logger = logging.getLogger(__name__)
 
@@ -184,6 +185,8 @@ async def execute_journey_stream(
     trace_id: str | None = Header(None, alias="trace-id", description="Trace ID for distributed tracing"),
     x_transaction_id: str | None = Header(None, alias="x-transactionId", description="Transaction ID"),
     x_product_caller: str | None = Header(None, alias="x-productCaller", description="Product caller identifier"),
+    x_locale: str | None = Header(None, alias="x-locale", description="Preferred language (e.g. 'ja')"),
+    accept_language: str | None = Header(None, alias="Accept-Language", description="Browser-style language preference"),
 ):
     """
     Execute a journey with real-time SSE event streaming.
@@ -279,6 +282,19 @@ async def execute_journey_stream(
             "[EXECUTE][CONV-SUMMARY] Added conversation summary to execution metadata (len=%d)",
             len(request.conversation_summary),
         )
+
+    # Resolve effective locale (body > x-locale > Accept-Language > 'en')
+    _resolved_locale = resolve_locale(
+        body_locale=request.locale if request else None,
+        x_locale=x_locale,
+        accept_language=accept_language,
+    )
+    if _resolved_locale != "en":
+        metadata = plan_dict.get("metadata")
+        if not isinstance(metadata, dict):
+            metadata = {}
+            plan_dict["metadata"] = metadata
+        metadata["locale"] = _resolved_locale
 
     # ── Inject user-provided identifiers into step descriptions ──────────
     # The planning LLM is instructed to append `Context: incident=XXXX.` to

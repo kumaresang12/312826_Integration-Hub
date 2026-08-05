@@ -23,7 +23,7 @@ import logging
 from datetime import datetime
 from typing import Any
 
-from utils.locale import event_message_key, event_status_key
+from utils.locale import event_message_key, event_status_key, translate_event_message
 
 logger = logging.getLogger(__name__)
 
@@ -51,12 +51,30 @@ STATUS_COMPLETED = "completed"
 MSG_CONTEXT_GATHERING = "agent_activity.context_gathering"
 MSG_CONTEXT_GATHERED = "agent_activity.context_gathered"
 MSG_REFINING = "agent_activity.refining"
+MSG_DESIGNING_JOURNEY = "agent_activity.designing_journey"
 MSG_PLAN_READY = "agent_activity.plan_ready"
 MSG_REVIEWING = "agent_activity.reviewing"
 MSG_APPROVED = "agent_activity.approved"
 MSG_EXECUTING = "agent_activity.executing"
 MSG_EXECUTED = "agent_activity.executed"
 MSG_COMPLETE = "agent_activity.complete"
+MSG_REVIEW_PLAN = "agent_activity.review_plan"
+
+# Progress/status phase labels — emitted as stable keys for Canvas to translate
+# client-side. These are NOT translated server-side.
+_PROGRESS_KEYS: set[str] = {
+    MSG_CONTEXT_GATHERING,
+    MSG_CONTEXT_GATHERED,
+    MSG_REFINING,
+    MSG_DESIGNING_JOURNEY,
+    MSG_PLAN_READY,
+    MSG_REVIEWING,
+    MSG_APPROVED,
+    MSG_EXECUTING,
+    MSG_EXECUTED,
+    MSG_COMPLETE,
+    MSG_REVIEW_PLAN,
+}
 
 
 # ---------------------------------------------------------------------------
@@ -84,6 +102,7 @@ def build_agent_activity_event(
     status: str = STATUS_STARTED,
     workflow_id: str | None = None,
     extra_data: dict[str, Any] | None = None,
+    locale: str | None = None,  # noqa: ARG001 — kept for API compat
 ) -> dict[str, Any]:
     """
     Build a single agent_activity SSE event dict using the flat schema.
@@ -99,15 +118,18 @@ def build_agent_activity_event(
     if extra_data:
         data.update(extra_data)
 
+    # All event labels are emitted as stable keys — Canvas translates them
+    # client-side. No server-side translation for eventMessage.
+    translated_message = event_message
+
     event: dict[str, Any] = {
         "type": "event",
         "eventName": "agent_activity",
         "eventStatus": event_status,
-        "eventMessage": event_message,
+        "eventMessage": translated_message,
         "data": data,
     }
-    # Additive i18n keys: Canvas translates these; IH keeps emitting the English
-    # label above as a safe fallback. Only present when a known label maps.
+    # Additive i18n keys kept for backward compatibility (Canvas may still use them).
     _msg_key = event_message_key(event_message)
     if _msg_key:
         event["eventMessageKey"] = _msg_key
@@ -153,8 +175,9 @@ class AgentActivityEmitter:
         yield emitter.journey_complete()
     """
 
-    def __init__(self, workflow_id: str | None = None):
+    def __init__(self, workflow_id: str | None = None, locale: str | None = None):
         self.workflow_id = workflow_id
+        self.locale = locale
 
     def set_workflow_id(self, workflow_id: str) -> None:
         self.workflow_id = workflow_id
@@ -168,6 +191,7 @@ class AgentActivityEmitter:
                 event_message=message,
                 status=STATUS_STARTED,
                 workflow_id=self.workflow_id,
+                locale=self.locale,
             )
         )
 
@@ -178,6 +202,7 @@ class AgentActivityEmitter:
                 event_message=message,
                 status=STATUS_IN_PROGRESS,
                 workflow_id=self.workflow_id,
+                locale=self.locale,
             )
         )
 
@@ -188,18 +213,20 @@ class AgentActivityEmitter:
                 event_message=message,
                 status=STATUS_COMPLETED,
                 workflow_id=self.workflow_id,
+                locale=self.locale,
             )
         )
 
     # -- Planning ----------------------------------------------------------
 
-    def planning_started(self, message: str = "Designing your journey...") -> str:
+    def planning_started(self, message: str = MSG_DESIGNING_JOURNEY) -> str:
         return format_sse(
             build_agent_activity_event(
                 event_status=EVENT_STATUS_PLANNING,
-                event_message=message,
+                event_message=translate_event_message(message, self.locale) or message,
                 status=STATUS_STARTED,
                 workflow_id=self.workflow_id,
+                locale=self.locale,
             )
         )
 
@@ -218,6 +245,7 @@ class AgentActivityEmitter:
                 status=STATUS_IN_PROGRESS,
                 workflow_id=self.workflow_id,
                 extra_data=extra or None,
+                locale=self.locale,
             )
         )
 
@@ -237,18 +265,20 @@ class AgentActivityEmitter:
                 status=STATUS_COMPLETED,
                 workflow_id=self.workflow_id,
                 extra_data=extra,
+                locale=self.locale,
             )
         )
 
     # -- Awaiting Review ---------------------------------------------------
 
-    def awaiting_review_started(self, message: str = "Review your plan") -> str:
+    def awaiting_review_started(self, message: str = MSG_REVIEW_PLAN) -> str:
         return format_sse(
             build_agent_activity_event(
                 event_status=EVENT_STATUS_AWAITING_REVIEW,
-                event_message=message,
+                event_message=translate_event_message(message, self.locale) or message,
                 status=STATUS_STARTED,
                 workflow_id=self.workflow_id,
+                locale=self.locale,
             )
         )
 
@@ -261,6 +291,7 @@ class AgentActivityEmitter:
                 event_message=message,
                 status=STATUS_COMPLETED,
                 workflow_id=self.workflow_id,
+                locale=self.locale,
             )
         )
 
@@ -276,6 +307,7 @@ class AgentActivityEmitter:
                 status=STATUS_STARTED,
                 workflow_id=self.workflow_id,
                 extra_data={"total_steps": total_steps},
+                locale=self.locale,
             )
         )
 
@@ -292,6 +324,7 @@ class AgentActivityEmitter:
                     "step_number": step_number,
                     "step_name": step_name,
                 },
+                locale=self.locale,
             )
         )
 
@@ -308,6 +341,7 @@ class AgentActivityEmitter:
                 status=STATUS_IN_PROGRESS,
                 workflow_id=self.workflow_id,
                 extra_data=extra,
+                locale=self.locale,
             )
         )
 
@@ -321,6 +355,7 @@ class AgentActivityEmitter:
                 status=STATUS_COMPLETED,
                 workflow_id=self.workflow_id,
                 extra_data={"total_steps": total_steps},
+                locale=self.locale,
             )
         )
 
@@ -333,5 +368,6 @@ class AgentActivityEmitter:
                 event_message=message,
                 status=STATUS_COMPLETED,
                 workflow_id=self.workflow_id,
+                locale=self.locale,
             )
         )

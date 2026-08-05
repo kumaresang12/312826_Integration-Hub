@@ -442,11 +442,18 @@ async def reconnect_journey_stream(
     x_product_caller: str | None = Header(None, alias="x-productCaller"),
     x_transaction_id: str | None = Header(None, alias="x-transactionId"),
     trace_id: str | None = Header(None, alias="trace-id"),
+    x_locale: str | None = Header(
+        None, alias="x-locale", description="Preferred language (e.g. 'ja')"
+    ),
+    accept_language: str | None = Header(
+        None, alias="Accept-Language", description="Browser-style language preference"
+    ),
 ):
     """Reconnect to an executing or completed journey and replay execution events + PPT flow."""
     validate_product_caller(x_product_caller)
     validate_transaction_id(x_transaction_id)
     validate_trace_id(trace_id)
+    locale = resolve_locale(None, x_locale, accept_language)
 
     stream = _journey_builder_service.reconnect_workflow_stream(
         workflow_id=journey_id,
@@ -454,6 +461,7 @@ async def reconnect_journey_stream(
         transaction_id=x_transaction_id,
         product_caller=x_product_caller,
         subject_token=token_claims.token_str,
+        locale=locale,
     )
 
     return StreamingResponse(

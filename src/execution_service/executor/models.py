@@ -270,9 +270,17 @@ class StepEvent(BaseModel):
         None,
         description="Total steps in this execution run (populated on EXECUTION_START events)",
     )
+    max_concurrent: int | None = Field(
+        None,
+        description="Maximum concurrent steps for this execution run (populated on EXECUTION_START events)",
+    )
     workflow_id: str | None = Field(
         None,
         description="Execution / workflow ID (populated on EXECUTION_START events)",
+    )
+    locale: str | None = Field(
+        None,
+        description="Resolved user locale (e.g. 'fr', 'de') used to translate event messages",
     )
     hitl_context: dict[str, Any] | None = Field(
         None,

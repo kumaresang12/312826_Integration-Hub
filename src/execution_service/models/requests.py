@@ -70,6 +70,10 @@ class ExecuteJourneyRequest(BaseModel):
             "argument/input-schema preparation, not sent as a direct agent input field."
         ),
     )
+    locale: str | None = Field(
+        None,
+        description="User's preferred locale (e.g. 'fr', 'de') for translating system-generated event messages.",
+    )
 
 
 class SendJourneyInputRequest(BaseModel):

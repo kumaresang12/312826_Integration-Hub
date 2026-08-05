@@ -2745,7 +2745,7 @@ class JourneyBuilderService:
                         # renders status/PPT responses consistently.
                         # Thinking events are only emitted for status/phase_output/confirmed-PPT
                         # (NOT for the initial PPT confirmation prompt).
-                        _mc_emitter = AgentActivityEmitter(workflow_id=_mid_conv_wf_id)
+                        _mc_emitter = AgentActivityEmitter(workflow_id=_mid_conv_wf_id, locale=resolve_locale(getattr(request, "locale", None)))
                         _mc_source_label = os.getenv("STATUS_DATA_SOURCE", "Temporal")
                         _mc_needs_thinking = _mid_conv_intent in ("phase_output_query",)
                         if _mc_needs_thinking:
@@ -4137,7 +4137,7 @@ class JourneyBuilderService:
                         request, tenant_id, request.conversation_id
                     )
                     if workflow_id:
-                        _emitter = AgentActivityEmitter(workflow_id=workflow_id)
+                        _emitter = AgentActivityEmitter(workflow_id=workflow_id, locale=resolve_locale(getattr(request, "locale", None)))
                         continue_with_replan = False
                         try:
                             if approval_intent == "approve":
@@ -4572,7 +4572,8 @@ class JourneyBuilderService:
 
                                 # Emit executing agent_activity event
                                 _exec_emitter = AgentActivityEmitter(
-                                    workflow_id=_guard_wf_id
+                                    workflow_id=_guard_wf_id,
+                                    locale=resolve_locale(getattr(request, "locale", None)),
                                 )
                                 yield _exec_emitter.executing_started(
                                     total_steps=_payload_step_count
@@ -4619,6 +4620,7 @@ class JourneyBuilderService:
                                         presigned_urls=resolved_presigned_urls or None,
                                         conversation_summary=_exec_conversation_summary,
                                         token=_planning_token,
+                                        locale=resolve_locale(getattr(request, "locale", None)),
                                     ):
                                         yield event_str
                                         # Parse journey_run_completed for PPT detection
@@ -4726,18 +4728,12 @@ class JourneyBuilderService:
 
                                 try:
                                     await asyncio.sleep(1.0)
-                                    ppt_offer_content = (
-                                        "\n\nAll journey steps have been executed successfully! 🎉\n\n"
-                                        "```json\n"
-                                        "{\n"
-                                        '  "question": "Would you like me to generate a presentation or document summarizing this entire transformation journey?",\n'
-                                        '  "options": [\n'
-                                        '    {"value": "0", "label": "Generate PPT"},\n'
-                                        '    {"value": "1", "label": "Generate Word"},\n'
-                                        '    {"value": "2", "label": "No, Thank You"}\n'
-                                        "  ]\n"
-                                        "}\n"
-                                        "```"
+                                    ppt_offer_content = self._build_post_execution_offer_content(
+                                        locale=resolve_locale(
+                                            getattr(request, "locale", None)
+                                        ),
+                                        include_word_option=True,
+                                        comprehensive_deck=False,
                                     )
                                     yield f"data: {json.dumps({'type': 'content', 'content': ppt_offer_content})}\n\n"
                                 except Exception as _ppt_offer_err:
@@ -5071,9 +5067,7 @@ class JourneyBuilderService:
                     _wf_persisted = True
                     _is_first_turn = True
 
-                _emitter = AgentActivityEmitter(workflow_id=wf.id)
-
-                # Emit activity events based on conversation stage
+                _emitter = AgentActivityEmitter(workflow_id=wf.id, locale=resolve_locale(getattr(request, "locale", None)))
                 if wf.state == WorkflowState.THINKING:
                     if _is_first_turn:
                         yield _emitter.thinking_started()
@@ -7020,7 +7014,7 @@ class JourneyBuilderService:
                 "steps_skipped": 0,
                 "total_steps": 0,
             }
-            _exec_emitter = AgentActivityEmitter(workflow_id=workflow_id)
+            _exec_emitter = AgentActivityEmitter(workflow_id=workflow_id, locale=resolve_locale(getattr(request, "locale", None)))
             yield _exec_emitter.executing_started(total_steps=_payload_step_count)
 
             _exec_start = _exec_time.time()
@@ -7041,6 +7035,7 @@ class JourneyBuilderService:
                     presigned_urls=presigned_urls,
                     conversation_summary=_exec_conversation_summary,
                     token=_planning_token,
+                    locale=resolve_locale(getattr(request, "locale", None)),
                 ):
                     yield event_str
                     # Parse journey_run_completed for PPT detection
@@ -7133,17 +7128,10 @@ class JourneyBuilderService:
 
             try:
                 await asyncio.sleep(1.0)
-                ppt_offer_content = (
-                    "\n\nAll journey steps have been executed successfully! 🎉\n\n"
-                    "```json\n"
-                    "{\n"
-                    '  "question": "Would you like me to generate a comprehensive presentation deck summarizing this entire transformation journey?",\n'
-                    '  "options": [\n'
-                    '    {"value": "0", "label": "Yes, Generate PPT"},\n'
-                    '    {"value": "1", "label": "No, Thank You"}\n'
-                    "  ]\n"
-                    "}\n"
-                    "```"
+                ppt_offer_content = self._build_post_execution_offer_content(
+                    locale=resolve_locale(getattr(request, "locale", None)),
+                    include_word_option=False,
+                    comprehensive_deck=True,
                 )
                 yield f"data: {json.dumps({'type': 'content', 'content': ppt_offer_content})}\n\n"
             except Exception as _ppt_offer_err:
@@ -7168,6 +7156,7 @@ class JourneyBuilderService:
         transaction_id: str | None = None,
         product_caller: str | None = None,
         subject_token: str | None = None,
+        locale: str | None = None,
     ):
         """
         Reconnect to a journey that is currently executing or already complete.
@@ -7220,7 +7209,11 @@ class JourneyBuilderService:
                 "steps_skipped": 0,
                 "total_steps": 0,
             }
-            _exec_emitter = AgentActivityEmitter(workflow_id=workflow_id)
+            _exec_locale = resolve_locale(locale)
+            _exec_emitter = AgentActivityEmitter(
+                workflow_id=workflow_id,
+                locale=_exec_locale,
+            )
             _exec_start = _exec_time.time()
 
             try:
@@ -7323,17 +7316,10 @@ class JourneyBuilderService:
 
             try:
                 await asyncio.sleep(1.0)
-                ppt_offer_content = (
-                    "\n\nAll journey steps have been executed successfully! 🎉\n\n"
-                    "```json\n"
-                    "{\n"
-                    '  "question": "Would you like me to generate a comprehensive presentation deck summarizing this entire transformation journey?",\n'
-                    '  "options": [\n'
-                    '    {"value": "0", "label": "Yes, Generate PPT"},\n'
-                    '    {"value": "1", "label": "No, Thank You"}\n'
-                    "  ]\n"
-                    "}\n"
-                    "```"
+                ppt_offer_content = self._build_post_execution_offer_content(
+                    locale=_exec_locale,
+                    include_word_option=False,
+                    comprehensive_deck=True,
                 )
                 yield f"data: {json.dumps({'type': 'content', 'content': ppt_offer_content})}\n\n"
             except Exception as _ppt_offer_err:
@@ -7380,6 +7366,59 @@ class JourneyBuilderService:
         if from_state:
             event["from_state"] = from_state
         return event
+
+    def _build_post_execution_offer_content(
+        self,
+        locale: str | None,
+        include_word_option: bool,
+        comprehensive_deck: bool,
+    ) -> str:
+        """Build localized post-execution PPT/Word offer markdown."""
+        _locale = resolve_locale(locale)
+        _question_key = (
+            "journey.post_exec.question.comprehensive_deck"
+            if comprehensive_deck
+            else "journey.post_exec.question.presentation_or_document"
+        )
+
+        if include_word_option:
+            _options = [
+                {
+                    "value": "0",
+                    "label": t("journey.post_exec.option.generate_ppt", _locale),
+                },
+                {
+                    "value": "1",
+                    "label": t("journey.post_exec.option.generate_word", _locale),
+                },
+                {
+                    "value": "2",
+                    "label": t("journey.post_exec.option.no_thanks", _locale),
+                },
+            ]
+        else:
+            _options = [
+                {
+                    "value": "0",
+                    "label": t("journey.post_exec.option.yes_generate_ppt", _locale),
+                },
+                {
+                    "value": "1",
+                    "label": t("journey.post_exec.option.no_thanks", _locale),
+                },
+            ]
+
+        _payload = {
+            "question": t(_question_key, _locale),
+            "options": _options,
+        }
+
+        return (
+            f"\n\n{t('journey.post_exec.success_banner', _locale)} 🎉\n\n"
+            "```json\n"
+            f"{json.dumps(_payload, ensure_ascii=False, indent=2)}\n"
+            "```"
+        )
 
     async def _generate_llm_ppt_confirmation_message(
         self,

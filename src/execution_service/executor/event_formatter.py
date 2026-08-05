@@ -29,6 +29,7 @@ from helpers.event_builder import (
     StepEventType as BuilderStepEventType,
 )
 from utils.control_team_event_emitter import emit_control_team_event
+from utils.locale import t as _t
 
 from .models import ExecutionStatus, StepEvent, StepEventType
 
@@ -80,14 +81,21 @@ def format_step_event_as_sse(event: StepEvent, tenant_id: str) -> str:
     # ── Journey-level events ───────────────────────────────────────────────
 
     if event_type == "execution_start":
+        _locale = event.locale
+        _translated_message = _t(
+            "journey_lifecycle.journey_run_started",
+            _locale,
+            total_steps=event.total_steps or 0,
+            max_concurrent=event.max_concurrent or 1,
+        )
         lifecycle_event: dict[str, Any] = {
             "type": "event",
             "eventName": "journey_lifecycle",
             "eventStatus": "journey_run_started",
-            "eventMessage": event.message or "journey_lifecycle.Journey_Run_Started",
+            "eventMessage": _translated_message,
             "data": {
                 "timestamp": ts,
-                "message": event.message,
+                "message": _translated_message,
                 "total_steps": event.total_steps or 0,
                 "workflow_id": event.workflow_id or "",
             },
@@ -97,9 +105,14 @@ def format_step_event_as_sse(event: StepEvent, tenant_id: str) -> str:
 
     if event_type in ("execution_complete", "execution_failed"):
         completed = event_type == "execution_complete"
+        _locale = event.locale
+        _translated_message = _t(
+            "journey_lifecycle.journey_run_completed" if completed else "journey_lifecycle.journey_run_failed",
+            _locale,
+        )
         event_data = {
             "timestamp": ts,
-            "message": event.message,
+            "message": _translated_message,
             "status": "completed" if completed else "failed",
             "steps_completed": 0,
             "steps_failed": 0,
@@ -120,7 +133,7 @@ def format_step_event_as_sse(event: StepEvent, tenant_id: str) -> str:
             "type": "event",
             "eventName": "journey_lifecycle",
             "eventStatus": "journey_run_completed",
-            "eventMessage": event.message or "journey_lifecycle.Journey_Run_Completed",
+            "eventMessage": _translated_message,
             "data": event_data,
         }
         emit_control_team_event(lifecycle_event)

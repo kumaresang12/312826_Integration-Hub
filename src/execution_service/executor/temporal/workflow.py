@@ -310,6 +310,7 @@ class JourneyExecutionWorkflow:
                                 "steps_skipped": 0,
                                 "total_steps": 0,
                             },
+                            locale=(_plan_metadata or {}).get("locale"),
                         )
                     )
                     raise ApplicationError(
@@ -394,6 +395,7 @@ class JourneyExecutionWorkflow:
                         "steps_skipped": len(steps),
                         "total_steps": len(steps),
                     },
+                    locale=(_plan_metadata or {}).get("locale"),
                 )
             )
             raise ApplicationError(
@@ -418,12 +420,15 @@ class JourneyExecutionWorkflow:
                     self._step_results[prior_id] = "success"
 
         # Emit execution start event
+        _locale = (_plan_metadata or {}).get("locale")
         self._emit_event(
             StepEvent(
                 type=StepEventType.EXECUTION_START,
                 message=f"Starting execution of {len(steps)} steps (max {max_concurrent} concurrent)",
                 total_steps=len(steps),
+                max_concurrent=max_concurrent,
                 workflow_id=workflow.info().workflow_id,
+                locale=_locale,
             )
         )
 
@@ -499,6 +504,7 @@ class JourneyExecutionWorkflow:
                         "steps_skipped": self._steps_skipped,
                         "total_steps": self._total_steps,
                     },
+                    locale=_locale,
                 )
             )
 
@@ -536,6 +542,7 @@ class JourneyExecutionWorkflow:
                         "steps_skipped": self._steps_skipped,
                         "total_steps": self._total_steps,
                     },
+                    locale=_locale,
                 )
             )
 
