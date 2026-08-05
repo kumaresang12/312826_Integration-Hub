@@ -13,8 +13,8 @@ from fastapi.responses import StreamingResponse
 
 from askai_service.models.askai import AskAiRequest
 from askai_service.services.askai_service import AskAiService
-from auth import TokenClaims, get_token_claims
-from utils.validation import (
+from Common_Utility.reinvention_ai_auth_shim import TokenClaims, get_token_claims
+from Common_Utility.Utils.validation import (
     validate_product_caller,
     validate_trace_id,
     validate_transaction_id,
