@@ -998,7 +998,7 @@
         {
           "id": "story-epic-management",
           "name": "Story & Epic Management",
-          "description": "Convert analyzed requirements and BRD Analyzer outputs into user stories and epics with clear acceptance criteria and definition of done. Not for raw BRD document analysis \u00e2\u20ac\u201d use BRD Analyzer Agent for that.",
+          "description": "Convert analyzed requirements and BRD Analyzer outputs into user stories and epics with clear acceptance criteria and definition of done. Not for raw BRD document analysis — use BRD Analyzer Agent for that.",
           "inputModes": [
             "text"
           ],
