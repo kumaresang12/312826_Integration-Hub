@@ -1,4 +1,4 @@
-[
+﻿[
   {
     "agent_id": "orchestrator-001",
     "agent_name": "Polymorphic Agent",
@@ -150,7 +150,7 @@
         "headers": {
           "Content-Type": "multipart/form-data",
           "Accept": "application/json",
-          "X-API-KEY": "${IH_AGENT_API_KEY}"
+          "X-API-KEY": "ihagentkey123"
         },
         "timeout": 620,
         "auth": {
