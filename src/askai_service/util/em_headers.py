@@ -20,8 +20,8 @@ def build_em_headers(
     product_caller: str | None = None,
 ) -> dict[str, str]:
     """Return headers for an Enterprise Memory search request."""
-    from auth.keycloak import resolve_em_token
-    from utils.validation import (
+    from Common_Utility.reinvention_ai_auth_shim.keycloak import resolve_em_token
+    from Common_Utility.Utils.validation import (
         sanitize_product_caller,
         sanitize_trace_id,
         sanitize_transaction_id,

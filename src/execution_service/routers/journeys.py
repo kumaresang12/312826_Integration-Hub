@@ -13,7 +13,7 @@ Maps to Bruno collection endpoints:
 import logging
 from typing import Any
 
-from auth import TokenClaims, get_token_claims
+from Common_Utility.reinvention_ai_auth_shim import TokenClaims, get_token_claims
 from fastapi import APIRouter, Depends, Header, HTTPException
 
 from execution_service.models.requests import CreateJourneyRequest, UpdateJourneyRequest

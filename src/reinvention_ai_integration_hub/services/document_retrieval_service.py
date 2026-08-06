@@ -773,7 +773,7 @@ class DocumentRetrievalService:
         )
 
         # Resolve the EM Bearer token once for all document retrievals
-        from auth.keycloak import resolve_em_token
+        from Common_Utility.reinvention_ai_auth_shim.keycloak import resolve_em_token
 
         audience = os.getenv(
             "TOKEN_EXCHANGE_AUDIENCES", "enterprise-memory-backend-core"
