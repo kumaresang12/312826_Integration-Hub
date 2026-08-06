@@ -163,7 +163,7 @@ ADDITIONAL_AGENTS_JSON = """
                 "product_requirements": {
                     "type": "string",
                     "required": true,
-                    "description": "Required text describing the product requirements for specification generation"
+                    "description": "Required text describing the application or feature to build"
                 },
                 "project_name": {
                     "type": "string",
@@ -654,7 +654,7 @@ try:
     ADDITIONAL_AGENTS: list[dict[str, object]] = json.loads(ADDITIONAL_AGENTS_JSON)
 except json.JSONDecodeError as exc:
     raise RuntimeError(
-        "Invalid embedded JSON in 0003_seed_additional_agents.py for ADDITIONAL_AGENTS_JSON "
+        "Invalid embedded JSON in 0004_seed_additional_agents.py for ADDITIONAL_AGENTS_JSON "
         f"at line {exc.lineno}, column {exc.colno}: {exc.msg}"
     ) from exc
 
