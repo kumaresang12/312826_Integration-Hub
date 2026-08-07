@@ -1,4 +1,7 @@
 # Integration Hub Role Access Verification
+OPA Policy Repo- `https://github.com/Accenture-NEU/312826_OPA_Policies`
+
+Decision API Repo- `https://github.com/Accenture-NEU/312826_sre-sec-and-gov-control-plane-api`
 
 This document captures the current Integration Hub API access model for tenant `riai-sec` and explains how to verify it.
 
@@ -20,7 +23,7 @@ Policy source:
 - Agent mode
 	- Agent listing and agent details/registration endpoints
 - Execute mode
-	- Journey creation, updates, execution stream, plan operations, and related sub-resources
+	- Journey creation, updates, execution stream, reconnect stream, plan operations, and related sub-resources
 
 ## Endpoint Matrix
 
@@ -59,6 +62,11 @@ Policy source:
 | POST | `/v1/journeys/{journey_id}/plan/thinking-state` | Execute | Yes | No | Planning operation |
 | POST | `/v1/journeys/{journey_id}/plan/indicative-context` | Execute | Yes | No | Planning operation |
 | POST | `/v1/journeys/{journey_id}/plan/complete` | Execute | Yes | No | Planning operation |
+| GET | `/v1/chat/journeys/{journey_id}/reconnect/stream` | Execute | Yes | No | Reconnect to journey execution stream |
+| POST | `/v1/chat/journeys/{journey_id}/reconnect/stream` | Execute | Yes | No | Allowed by manager wildcard method set |
+| PATCH | `/v1/chat/journeys/{journey_id}/reconnect/stream` | Execute | Yes | No | Allowed by manager wildcard method set |
+| PUT | `/v1/chat/journeys/{journey_id}/reconnect/stream` | Execute | Yes | No | Allowed by manager wildcard method set |
+| DELETE | `/v1/chat/journeys/{journey_id}/reconnect/stream` | Execute | Yes | No | Allowed by manager wildcard method set |
 
 ## Current Policy Implementation Notes
 
@@ -75,6 +83,7 @@ Configured API patterns:
 	- `/v1/chat/cache/invalidate`
 	- `/v1/evaluations/*`
 	- `/v1/journeys`, `/v1/journeys/*` with methods `GET`, `POST`, `PATCH`, `PUT`, `DELETE`
+	- `/v1/chat/journeys/*` with methods `GET`, `POST`, `PATCH`, `PUT`, `DELETE`
 - `viewer` includes ASK-only:
 	- `/execution/health`, `/v1/models`
 	- `/v1/chat/completions`, `/v1/chat/completions/stream`
@@ -83,6 +92,8 @@ Configured API patterns:
 Wildcard behavior used by policy engine:
 - `/*` matches any child path under the prefix.
 - Example: `/v1/journeys/*` covers nested paths like `/v1/journeys/{id}/execute/stream` and `/v1/journeys/{id}/steps/{step_id}/output`.
+- Example: `/v1/chat/journeys/*` covers nested paths like `/v1/chat/journeys/{id}/reconnect/stream`.
+- For `/v1/chat/journeys/{id}/reconnect/stream`, policy access allows `GET`, `POST`, `PATCH`, `PUT`, and `DELETE` for `manager` and denies all methods for `viewer`. The service route may support only `GET` at runtime.
 
 ## Quick Verification Checklist
 
@@ -104,8 +115,10 @@ Expected outcomes:
 	- `DELETE /v1/agents/<agent_id>`
 	- `POST /v1/journeys`
 	- `POST /v1/journeys/<id>/execute/stream`
+	- `GET`, `POST`, `PATCH`, `PUT`, `DELETE /v1/chat/journeys/<id>/reconnect/stream`
 	- `POST /v1/chat/cache/invalidate`
 - Manager allow:
 	- All endpoints in the matrix above (subject to valid tenant/product/JWT checks)
+	- `GET`, `POST`, `PATCH`, `PUT`, `DELETE /v1/chat/journeys/<id>/reconnect/stream`
 
 If a request is denied, check `reasons[].code` for `API_ACCESS_DENIED` and confirm role name/value in `input.identity.roles` matches exactly (`manager` or `viewer`).
